@@ -22,7 +22,7 @@ local spellTip = T.spellTip
 -- Blessings
 -- =============================================================
 -- What each class gets, as a table: a row per paladin, by their spec's
--- icon and initials, and a column per class here, under its icon. Each cell
+-- icon and first name, and a column per class here, under its icon. Each cell
 -- is the icon of the blessing that paladin gives the class. Smaller icons
 -- after it are blessings they give one player of the class only. The last
 -- row says what each class misses, in red, when anything is. What each
@@ -51,7 +51,7 @@ local function tipIcon(list, i, parent, size)
 end
 
 -- A paladin's row: the stripe across the table, and their spec's icon and
--- initials at its left, which name them in a tooltip. The last row is
+-- first name at its left, which names them in full in a tooltip. The last row is
 -- Missing.
 local function makeRow(parent)
     local r = CreateFrame("Frame", nil, parent)
@@ -69,6 +69,7 @@ local function makeRow(parent)
     r.label = T.text(r, T.SIZE.label, true, 1)
     r.label:SetPoint("LEFT", r, "LEFT", 32, 0)
     r.label:SetWordWrap(false)
+    K.makeFlash(r)
     return r
 end
 
@@ -298,14 +299,19 @@ end
 local function blessResults(page, y, plan)
     local W = K.pageWidth(page)
     local classes = classesHere()
-    local colW = math.max(COL_MIN, min(COL_MAX, math.floor((W - LABEL_W) / math.max(1, #classes))))
     local missAny = false
     for _, class in ipairs(classes) do missAny = missAny or missingIn(plan, class) > 0 end
     -- The rows: a stripe each, from under the class icons.
     local rowTop = function(i) return HEAD_H + (i - 1) * (ROW_H + ROW_GAP) end
     local nRows = #plan.list + (missAny and 1 or 0)
+    -- Each paladin in one word: the first name, or the last when two share
+    -- it. The names' column is as wide as the widest.
+    local names = {}
+    for i, a in ipairs(plan.list) do names[i] = a.giver.name end
+    local labelW, drawn = LABEL_W, {}
     for i = 1, nRows do
         local r = pool(page, "blessRow", makeRow)
+        drawn[i] = r
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", page.body, "TOPLEFT", 0, -(y + rowTop(i)))
         r:SetPoint("TOPRIGHT", page.body, "TOPRIGHT", -8, -(y + rowTop(i)))
@@ -314,7 +320,7 @@ local function blessResults(page, y, plan)
             local m = a.giver
             r.icon:SetTexture(specIcon(m))
             r.icon:Show()
-            r.label:SetText(NS.classColored(NS.initials(m.name), m.class))
+            r.label:SetText(NS.classColored(NS.Util.shortName(m.name, names), m.class))
             r.palName = m.name
             r.tipFn = function(self)
                 local spec = m.spec and Du.specName(m.class, m.spec)
@@ -326,13 +332,18 @@ local function blessResults(page, y, plan)
             r.palName = nil
             r.tipFn = function(self) T.tip(self, "Missing", { "Who misses a blessing they want, by class." }) end
         end
+        labelW = math.max(labelW, math.ceil(32 + (r.label:GetStringWidth() or 0) + 10))
     end
+    for _, r in ipairs(drawn) do r.hit:SetWidth(labelW) end
+    -- Going to Blessings flashes the table, which stands in for its card.
+    if drawn[1] then K.mark(page, "blessings", drawn[1], y + HEAD_H) end
+    local colW = math.max(COL_MIN, min(COL_MAX, math.floor((W - labelW) / math.max(1, #classes))))
     local height = rowTop(nRows + 1) - ROW_GAP
 
     for k, class in ipairs(classes) do
         local r = pool(page, "result", makeResult)
         r:ClearAllPoints()
-        r:SetPoint("TOPLEFT", page.body, "TOPLEFT", LABEL_W + (k - 1) * colW, -y)
+        r:SetPoint("TOPLEFT", page.body, "TOPLEFT", labelW + (k - 1) * colW, -y)
         r:SetSize(colW, height)
         local parts = resultParts(plan, class)
         r.class:SetTexture(T.classIcon(class))
@@ -414,8 +425,13 @@ function C.blessSection(page, y, gapWhy, gapCost)
     local needed = plan and (plan.active or gapWhy.blessings)
     if not needed then return y end
     y = heading(page, "Blessings", y)
-    local gap = not plan.active and gapWhy.blessings or nil
-    y = cards(page, { { job = job, gap = gap, cost = gap and gapCost.blessings } }, y)
-    if not plan.active then return y end
+    -- The table names who blesses whom and what's missing, so the card,
+    -- which would say the same, shows only when there's no table (nobody
+    -- here blesses) or when it has more to say: Fix, with why in its
+    -- tooltip.
+    if not plan.active then
+        return cards(page, { { job = job, gap = gapWhy.blessings, cost = gapCost.blessings } }, y)
+    end
+    if next(plan.warnings or {}) then y = cards(page, { { job = job } }, y) end
     return blessResults(page, y, plan) + 4
 end

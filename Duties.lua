@@ -43,7 +43,9 @@
 --
 -- Every setter is one step we can undo (Du.undo), and Du.batch makes many
 -- setters one step. The settings one at a time are "items" (below), which
--- an undo step, a suggestion and the overrides' statuses all go by.
+-- an undo step, a suggestion and the overrides' statuses all go by. A step
+-- also keeps what auto moved because of it (Du.moved), so the window can
+-- show what an edit cost someone else.
 --
 -- `db.duty[job]` is
 --   picks    { [pick] = place }, 1 first, or nil for auto. Saves from
@@ -194,13 +196,98 @@ local step
 -- True while we undo, so undoing isn't a step of its own.
 local replaying = false
 
+-- What auto moved with a step. Before a step changes anything we note who
+-- gives what on the board the window shows (its slots), and once the board
+-- is worked out again we compare. A buff that went to someone the step
+-- didn't name is a side effect: put Torvak on Windfury Totem, and auto may
+-- move Grace of Air from him to Nyssa. The step keeps these as `moved`, for
+-- the undo's tooltip (Du.undoAlso), and the window marks their cards until
+-- the next step (Du.moved). Blessings aren't slots: a paladin's blessings
+-- are a table of their own.
+local lastMoved
+
+-- Who gives each buff on the board the window shows, by slot (a job, a
+-- buff, and a party or a school): { [key] = { job, buff, party, names } }.
+local function slotsNow()
+    local t = {}
+    for _, job in ipairs(D.JOBS) do
+        local plan = job.kind ~= "blessing" and Du.shown(job.id)
+        for _, a in ipairs(plan and plan.active and plan.list or {}) do
+            if a.buff and a.giver then
+                local key = format("%s:%s:%s", job.id, a.buff.id, tostring(a.party or a.school or ""))
+                local s = t[key] or { job = job.id, buff = a.buff.id, party = a.party, names = {} }
+                t[key] = s
+                s.names[#s.names + 1] = a.giver.name
+            end
+        end
+    end
+    for _, s in pairs(t) do table.sort(s.names) end
+    return t
+end
+
+-- Every player value `v` names, as a pick ("name:Bob") or a name, into set
+-- `into`. Other words land in it too, which no player is called.
+local function namesIn(v, into)
+    if type(v) == "string" then
+        into[(v:gsub("^name:", ""))] = true
+    elseif type(v) == "table" then
+        for k, x in pairs(v) do
+            namesIn(k, into)
+            namesIn(x, into)
+        end
+    end
+end
+
+local JOB_AT = {}
+for i, job in ipairs(D.JOBS) do JOB_AT[job.id] = i end
+
+-- The side effects of a step that changed `items`, from slots `old` to
+-- `new`: { job, buff, party, from, to } for each buff someone gave before
+-- that went to someone else, or to nobody, without the step naming them.
+local function movesOf(old, new, items)
+    local said = {}
+    for _, it in ipairs(items or {}) do
+        for _, v in ipairs({ it.a or false, it.b or false, it.v or false, it.w or false }) do namesIn(v, said) end
+    end
+    local out = {}
+    for key, o in pairs(old) do
+        local to = new[key] and new[key].names or {}
+        if table.concat(o.names, ",") ~= table.concat(to, ",") then
+            local direct = false
+            for _, name in ipairs(to) do direct = direct or said[name] == true end
+            if not direct then
+                out[#out + 1] = { key = key, job = o.job, buff = o.buff, party = o.party, from = o.names, to = to }
+            end
+        end
+    end
+    table.sort(out, function(x, y)
+        if x.job ~= y.job then return (JOB_AT[x.job] or 99) < (JOB_AT[y.job] or 99) end
+        return x.key < y.key
+    end)
+    return out
+end
+
+-- Notes what auto moved with step `s`, now kept as `kept`, once the board
+-- shows what the step did.
+local function noteMoves(s, kept)
+    if not kept or not s.slots then return end
+    kept.moved = movesOf(s.slots, slotsNow(), kept.items)
+    lastMoved = kept
+end
+
+-- A new step. It notes the board as it is before anything changes, unless
+-- it's an undo or a redo.
+local function newStep(batch)
+    return { batch = batch, before = {}, jobs = {}, slots = not replaying and slotsNow() or nil }
+end
+
 local function where()
     return NS.draft or NS.state()
 end
 
 -- Remembers job `jobId`'s entry in `state` before the step changes it.
 local function begin(state, jobId)
-    step = step or { before = {}, jobs = {} }
+    step = step or newStep()
     if step.before[jobId] == nil then
         step.before[jobId] = copy(state.duty[jobId]) or false
         step.jobs[#step.jobs + 1] = jobId
@@ -233,9 +320,10 @@ end
 
 local changeText
 
--- Keeps step `s` for Du.undo, unless it changed nothing.
+-- Keeps step `s` for Du.undo, unless it changed nothing, and answers what
+-- it kept.
 local function remember(s, text)
-    if replaying then return end
+    if replaying then return nil end
     local state = NS.edited()
     local old, new = {}, {}
     for _, id in ipairs(s.jobs) do
@@ -244,7 +332,7 @@ local function remember(s, text)
     end
     local diff = Du.diff(old, new)
     local specs = s.specs
-    if #diff == 0 and not specs then return end
+    if #diff == 0 and not specs then return nil end
     if not text and #diff == 0 then
         text = specs[1].text
         if #specs > 1 then text = format("%s and %d more", text, #specs - 1) end
@@ -260,7 +348,9 @@ local function remember(s, text)
     if d and d.base then
         for _, it in ipairs(diff) do it.bw = copy(Du.itemValue(d.base.duty, it)) end
     end
-    Du.keep({ text = text, where = where(), items = diff, specs = specs })
+    local kept = { text = text, where = where(), items = diff, specs = specs }
+    Du.keep(kept)
+    return kept
 end
 
 -- Ends step `s`: tidies its jobs, keeps it for Du.undo, and tells the
@@ -274,12 +364,14 @@ local function finish(s, what, text)
     local own = what == "own"
     local state = own and NS.state() or NS.edited()
     for _, id in ipairs(s.jobs) do tidyIn(state.duty, id) end
-    if not own then remember(s, text) end
+    local kept = not own and remember(s, text) or nil
     if NS.draft and not own then
         NS.signal("draft")
+        noteMoves(s, kept)
         return
     end
     Du.update()
+    noteMoves(s, kept)
     -- Only "Everything to auto" (Du.resetAll) goes to the group as one
     -- reset. One job back to auto (Du.reset) is an edit of that job like
     -- any other, or everyone would clear every job.
@@ -323,7 +415,7 @@ end
 -- and without it we say what changed.
 function Du.batch(text, fn)
     if step and step.batch then return fn() end
-    step = { batch = true, before = {}, jobs = {} }
+    step = newStep(true)
     local ok, err = pcall(fn)
     local s = step
     step = nil
@@ -1914,6 +2006,7 @@ end
 -- Keeps step `s` ({ text, where, items, specs, mock }) for Du.undo, and
 -- drops the steps we could redo.
 function Du.keep(s)
+    lastMoved = nil
     history[#history + 1] = s
     if #history > HISTORY then table.remove(history, 1) end
     for i = #future, 1, -1 do future[i] = nil end
@@ -1992,6 +2085,45 @@ function Du.undoText()
     return "Undo: " .. history[#history].text
 end
 
+-- What auto moved with the step an undo would take back, a line each:
+-- "Also: Grace of Air Totem to Nyssa." Empty when it moved nothing.
+local ALSO_MAX = 4
+
+function Du.undoAlso()
+    if not Du.canUndo() then return {} end
+    local moved = history[#history].moved or {}
+    local t = {}
+    for i, m in ipairs(moved) do
+        if i > ALSO_MAX then
+            t[#t + 1] = format("And %d more.", #moved - ALSO_MAX)
+            break
+        end
+        t[#t + 1] = format("Also: %s.", Du.moveText(m))
+    end
+    return t
+end
+
+-- A move of Du.moved in words: "Grace of Air Totem to Nyssa", or "nobody
+-- on Mana Spring Totem for group 2".
+function Du.moveText(m)
+    local b = D.BY_ID[m.buff]
+    local what = b and bname(b) or m.buff
+    if m.party and R.raid() then what = format("%s for group %d", what, m.party) end
+    if #m.to == 0 then return "nobody on " .. what end
+    return format("%s to %s", what, andList(m.to))
+end
+
+-- What auto moved with our last step, while it's still the last thing we
+-- did where the window shows ({ job, buff, party, from, to }, Du.moveText).
+-- An undo, a redo or another step forgets it, and so does Du.forgetMoved.
+function Du.moved()
+    local top = history[#history]
+    if not lastMoved or lastMoved ~= top or top.where ~= where() then return {} end
+    return lastMoved.moved or {}
+end
+
+function Du.forgetMoved() lastMoved = nil end
+
 -- "Redo: put Bob on Fortitude", or nil when there's nothing to redo.
 function Du.redoText()
     if not Du.canRedo() then return nil end
@@ -2019,6 +2151,7 @@ end
 -- to undo, and we say so rather than do nothing.
 function Du.undo()
     if not Du.canUndo() then return false end
+    lastMoved = nil
     local top = table.remove(history)
     if top.mock then
         replayMock(top.mock.before)
@@ -2070,6 +2203,7 @@ end
 -- changed since stays as they left it.
 function Du.redo()
     if not Du.canRedo() then return false end
+    lastMoved = nil
     local top = table.remove(future)
     if top.mock then
         replayMock(top.mock.after)
@@ -2210,13 +2344,12 @@ NS.listen("login", talentsChanged)
 -- higher level gives a better rank: a level 20 priest's Fortitude is rank 2,
 -- a level 30's rank 3. A rank a talent teaches has level 0, and Du.canGive
 -- asks for the talent instead. A player whose level we don't know, like one
--- of a mock raid, has every rank.
+-- of a mock raid, has every rank a trainer teaches.
 --
--- The game won't put a rank on a player more than RANK_REACH levels below
--- it. Fortitude rank 4 is level 36, so a level 20 player takes rank 3 at
--- most.
-local RANK_REACH = 10
-Du.RANK_REACH = RANK_REACH
+-- A rank from a book (b.books) isn't the trainer's. Blessing of Wisdom 6 is
+-- level 60, but its book drops in Ruins of Ahn'Qiraj, which Forever doesn't
+-- have yet. So we count on it only for a giver whose spellbook says they
+-- learned it, which is only ever us.
 
 -- The level `b` is first learned at, or nil when there's none to wait for.
 function Du.needsLevel(b)
@@ -2225,52 +2358,11 @@ function Du.needsLevel(b)
     return nil
 end
 
--- The best rank of `b` a giver of level `level` has, that a player of level
--- `target` can take, as (rank, its spell, its level). `known(spell)`, when
--- given, says which ranks the giver learned, and with none of them known we
--- go by the level alone. 0 when there's no such rank, and nil for a buff
--- without ranks.
-function Du.rankFor(b, level, target, known)
-    local r = b.ranks
-    if not r then return nil end
-    local best, spell, at = 0, nil, nil
-    local function pick(check)
-        for i = 1, #r / 2 do
-            local s, lv = r[2 * i - 1], r[2 * i]
-            if (not level or lv <= level) and (not target or lv <= target + RANK_REACH)
-               and (not check or known(s)) then
-                best, spell, at = i, s, lv
-            end
-        end
-    end
-    if known then pick(true) end
-    if best == 0 then pick(false) end
-    return best, spell, at
-end
-
--- The rank of `b` that aura spell `id` is and the level it's learned at, or
--- nil. A group version counts as the best rank of its level: Prayer of
--- Fortitude at level 48 is as good as Fortitude rank 5.
-function Du.rankOfSpell(b, id)
-    local r = b.ranks
-    for i = 1, r and #r / 2 or 0 do
-        if r[2 * i - 1] == id then return i, r[2 * i] end
-    end
-    local g = b.groupRanks
-    for i = 1, g and r and #g / 2 or 0 do
-        if g[2 * i - 1] == id then return Du.rankAtLevel(b, g[2 * i]), g[2 * i] end
-    end
-    return nil
-end
-
--- The best rank of `b` learned by `level`, or nil when there's none.
-function Du.rankAtLevel(b, level)
-    local r, best = b.ranks, nil
-    for i = 1, r and #r / 2 or 0 do
-        if r[2 * i] <= level then best = i end
-    end
-    return best
-end
+-- The ranks of a buff by level (Du.rankFor, Du.rankOfSpell, Du.rankAtLevel)
+-- are Data.lua's, so BayovCore reads them as BuffCoordinator.data too.
+local RANK_REACH = D.RANK_REACH
+Du.RANK_REACH = RANK_REACH
+Du.rankFor, Du.rankOfSpell, Du.rankAtLevel = D.rankFor, D.rankOfSpell, D.rankAtLevel
 
 -- The level of the best rank of `b` player `m` gives, to put the player
 -- with the better rank first. 0 for a buff without ranks, so everyone ties.
@@ -2304,6 +2396,17 @@ local function wrongSpec(m, b)
     return b.talent ~= nil and b.deep == true and m.spec ~= nil and m.spec ~= b.talent and m.specFrom ~= "role"
 end
 
+-- Whether we know player `m` is a spec that doesn't give `b` at all, for a
+-- buff only some specs give (`specs`, like a Demonology warlock and Blood
+-- Pact). A spec we only guessed from the raid role doesn't count.
+local function notSpec(m, b)
+    if not b.specs or m.spec == nil or m.specFrom == "role" then return false end
+    for _, s in ipairs(b.specs) do
+        if s == m.spec then return false end
+    end
+    return true
+end
+
 -- Why player `m` can't give `b`, when it's their level or their spec.
 function Du.cantWhy(m, b)
     local why = Du.levelWhy(m, b)
@@ -2311,6 +2414,10 @@ function Du.cantWhy(m, b)
     if wrongSpec(m, b) then
         local spec = Du.specName(b.class, b.talent) or "?"
         return format("%s isn't %s, and %s needs it.", m.name, spec, bname(b))
+    end
+    if notSpec(m, b) then
+        local spec = Du.specName(b.class, m.spec) or "?"
+        return format("%s is %s, which doesn't give %s.", m.name, spec, bname(b))
     end
     return nil
 end
@@ -2327,8 +2434,13 @@ end
 -- saw someone give.
 function Du.canGive(m, b, byName)
     if m.class ~= b.class or not m.online then return false end
+    -- A shaman with ShamanPower told the group the totems they know.
+    local SP = NS.ShamanPower
+    local knows = SP and SP.knows(m.name, b)
+    if knows ~= nil then return knows end
     local need = Du.needsLevel(b)
     if need and m.level and m.level < need then return false end
+    if notSpec(m, b) then return false end
     if not b.talent then return true end
     if m.spec == b.talent then return true end
     local known = m.me and Du.ownTalents() or Du.told[m.name]
@@ -3533,6 +3645,7 @@ local function totems(job, members, plan, reserved, fight)
         return list[1], alts
     end
 
+    local SP = NS.ShamanPower
     for _, m in ipairs(shamans) do
         local held = reserved[m.name] and reserved[m.name].element or {}
         for element, b in pairs(held) do
@@ -3541,6 +3654,17 @@ local function totems(job, members, plan, reserved, fight)
             if set and set ~= "none" then
                 plan.cellWhy[m.name .. "\1" .. element] = format("%s's %s totem goes to %s for %s.", m.name,
                                                                 element, bname(b), fight or "the fight")
+            end
+        end
+        -- A ShamanPower leader set this shaman's totems in ShamanPower, and
+        -- they put those down whatever we say (ShamanPower.lua).
+        local fixed = SP and SP.fixed(m)
+        for _, element in ipairs(fixed and D.ELEMENTS or {}) do
+            if free(m, element) then
+                take(m, element)
+                local b = fixed[element] and D.BY_ID[fixed[element]]
+                if b then put(m, b, "Set in ShamanPower by its leader.") end
+                plan.cellWhy[m.name .. "\1" .. element] = format("%s's leader set it in ShamanPower.", m.name)
             end
         end
         for _, element in ipairs(D.ELEMENTS) do

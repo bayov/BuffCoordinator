@@ -13,6 +13,7 @@
 
 local _, NS = ...
 local O, T = NS.Options, NS.Theme
+local format = string.format
 
 local M = {}
 NS.Minimap = M
@@ -28,8 +29,41 @@ local function open(_, mouse)
     end
 end
 
+-- What the button says before it's opened: what you give now, and whether
+-- the raid has a buff nobody can give.
+local function lines()
+    local R, P = NS.Roster, NS.RaidPane
+    if not (R and R.grouped and R.grouped()) then return { "Not in a group." } end
+    local me = R.me and R.me()
+    local out = {}
+    local mine = me and P and P.assignmentsOf and P.assignmentsOf(me) or {}
+    if #mine == 0 then
+        out[1] = "You give nothing now."
+    else
+        local names, seen = {}, {}
+        for _, a in ipairs(mine) do
+            if not seen[a.title] then
+                seen[a.title] = true
+                names[#names + 1] = a.title
+            end
+        end
+        out[1] = "You give: " .. table.concat(names, ", ") .. "."
+    end
+    local gaps = 0
+    for _, x in ipairs(P and P.coverage and P.coverage() or {}) do
+        if not x.ok then gaps = gaps + 1 end
+    end
+    if gaps > 0 then
+        local bad = T.COLOR.bad
+        out[#out + 1] = { format("%d %s nobody here can give.", gaps, gaps == 1 and "buff" or "buffs"), bad[1], bad[2], bad[3] }
+    end
+    return out
+end
+
 local function tooltip(owner)
-    T.tip(owner, NS.BRAND, { "Who puts up which raid buff and debuff." }, {
+    local text = lines()
+    table.insert(text, "Who puts up which raid buff and debuff.")
+    T.tip(owner, NS.BRAND, text, {
         { "Click", "open or close the window" },
         { "Right-click", "settings" },
         { "Drag", "move this button" },

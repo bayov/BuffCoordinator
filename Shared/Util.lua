@@ -69,6 +69,18 @@ function U.unitName(unit)
     return first
 end
 
+-- A player's name in one word: the first name, or the last name when another
+-- player in `names` has the same first name. "Bayov Rageless" is "Rageless"
+-- next to "Bayov Oom", and "Bayov" otherwise.
+function U.shortName(name, names)
+    local first, last = name:match("^(%S+)%s+(.+)$")
+    if not first then return name end
+    for _, other in ipairs(names or {}) do
+        if other ~= name and other:match("^(%S+)%s") == first then return last end
+    end
+    return first
+end
+
 -- =============================================================
 -- Other addons
 -- =============================================================

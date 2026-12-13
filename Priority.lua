@@ -31,6 +31,10 @@ local PLACES = 4
 local PLACE = { "1st", "2nd", "3rd", "4th" }
 Pr.PLACES, Pr.COL = PLACES, COL
 
+-- How many places a column shows: as many as there are blessings, four at
+-- most.
+function Pr.places() return math.min(PLACES, #D.JOB.blessings.options) end
+
 -- The frame the last columns were drawn in, and the picture of a dragged
 -- icon that follows the mouse.
 local panel, ghostFrame
@@ -191,7 +195,7 @@ local function newColumn(parent, size, across, mine)
     c.size, c.across, c.mine = size, across, mine
     -- A row is as long as the blessings there are, so what's beside it sits
     -- right after the last.
-    local n = across and math.min(PLACES, #D.JOB.blessings.options) or PLACES
+    local n = Pr.places()
     local long = n * (size + GAP) - GAP
     if across then c:SetSize(long, size) else c:SetSize(size, long) end
     c.icons = {}
@@ -292,7 +296,7 @@ local function fill(c, key, name)
         local lines = { owner.on and format("%s for %s.", PLACE[owner.pos], name) or format("Off for %s.", name) }
         local own, class = Pr.own(key)
         local player = key:match("^name:(.+)$")
-        if own and not player then lines[#lines + 1] = T.line("Override.", "hand") end
+        if own and not player then lines[#lines + 1] = T.line("Set by hand.", "hand") end
         if own and player and not c.mine then
             if Du.selfOrder(player) then
                 lines[#lines + 1] = T.line(format("%s set it themselves.", player), "up")
@@ -300,8 +304,10 @@ local function fill(c, key, name)
         elseif own and player and not Du.selfOrder(player) then
             lines[#lines + 1] = T.line("Set by the Assignments Leader.", "hand")
         end
-        if class then lines[#lines + 1] = T.line(format("Override for all %s.", NS.classWord(class)), "hand") end
+        if class then lines[#lines + 1] = T.line(format("Set by hand for all %s.", NS.classWord(class)), "hand") end
         if c.changed then lines[#lines + 1] = T.line("Changed in the draft.", "changed") end
+        -- How the order reads, which Needs' hint leaves to here.
+        if not c.mine then lines[#lines + 1] = "One paladin gives the 1st, two the first two." end
         -- Our own order is ours to change even when nothing else is.
         local list = { { "Click", "turn it on or off" }, { "Drag", "change its place" } }
         local hints = c.mine and list or NS.Config.hints(lines, list)

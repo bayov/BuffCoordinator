@@ -32,8 +32,6 @@
 --   spec     a spec the leader set by hand for a player
 --   suggest  changes a player who can't make them sends the leader and
 --            assistants, and their answer (Suggest.lua)
---   check    on a ready check, which of a player's buffs run out within
---            the fight, or none. The coverage strip shows them (Coverage.lua).
 --   camp     the blessings a player's camp buffs stand in for, and how
 --            long they last, which only they can read (Tracking.lua). Sent
 --            when they change, and with a hello.
@@ -1000,27 +998,6 @@ handlers.E = function(m, data)
     if S.isHost() then S.sumSoon() end
 end
 
--- Ready-check statuses by player name: { at, due = { [buff id] = how many } }.
-S.checks = {}
-
-handlers.C = function(m, data)
-    if type(data.due) ~= "table" then return end
-    local due = {}
-    for id, n in pairs(data.due) do
-        if type(id) == "string" and D.BY_ID[id] and type(n) == "number" then due[id] = n end
-    end
-    S.checks[m.name] = { at = GetTime(), due = due }
-    NS.signal("checks")
-end
-
--- Tells the group what of ours is due on the pull: { [buff id] = how many }.
-function S.sendCheck(due)
-    local me = R.me()
-    if me then S.checks[me.name] = { at = GetTime(), due = due or {} } end
-    S.send("C", { due = due or {} }, "check")
-    NS.signal("checks")
-end
-
 -- The longest camp buffs last, as far as we take another player's word.
 local CAMP_MAX = 4 * 3600
 
@@ -1052,11 +1029,6 @@ end
 NS.listen("camp", function(name)
     local me = R.me()
     if me and name == me.name and R.grouped() then S.sendCamp() end
-end)
-
--- A new ready check: the statuses of the last one are old.
-NS.on("READY_CHECK", function()
-    for k in pairs(S.checks) do S.checks[k] = nil end
 end)
 
 handlers.X = function(m)
@@ -1207,7 +1179,6 @@ end
 
 local function left()
     for k in pairs(users) do users[k] = nil end
-    for k in pairs(S.checks) do S.checks[k] = nil end
     for k in pairs(parts) do parts[k] = nil end
     for k in pairs(aliases) do aliases[k] = nil end
     for i = #queue, 1, -1 do queue[i] = nil end

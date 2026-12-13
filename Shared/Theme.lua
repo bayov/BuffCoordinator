@@ -45,6 +45,21 @@ local ADDON, NS = ...
 -- BayovCore times what its windows cost. Buff Coordinator has no Profiler.
 local CreateFrame = NS.Profiler and NS.Profiler.scope("config") or CreateFrame
 
+-- A control's script, charged in the Profiler to the file that made the
+-- control and not to this one.
+--
+-- A click on a T.segments row runs whatever the window does with the pick.
+-- Before, every window's segment click was one "Theme.lua OnClick" row, so a
+-- 30 ms click didn't say whose it was. The control's maker calls this from
+-- its own body, two frames up from here, so `up` is 2. Buff Coordinator has
+-- no Profiler and gets fn back.
+local function chargeCaller(fn, what)
+    local P = NS.Profiler
+    if not (P and P.wrap) then return fn end
+    local w = P.wrap(fn, what, nil, 2)
+    return w
+end
+
 local T = {}
 NS.Theme = T
 
@@ -198,43 +213,6 @@ function T.quietEdit(e)
     look()
 end
 
--- A dim up and down arrow inside an edit box's left end, on a box the mouse
--- wheel changes, like a count. The text keeps clear of them.
-function T.wheelHint(edit)
-    local up = T.chevron(edit, 8, 0.35)
-    up:SetTexCoord(0, 1, 1, 0)
-    up:SetPoint("BOTTOM", edit, "LEFT", 9, -1)
-    local down = T.chevron(edit, 8, 0.35)
-    down:SetPoint("TOP", edit, "LEFT", 9, 1)
-    if edit.SetTextInsets then edit:SetTextInsets(16, 6, 0, 0) end
-    edit.wheelUp, edit.wheelDown = up, down
-    return up, down
-end
-
--- Shows that a wheel turn on `edit` hit its limit, like a count under 1 or
--- over what there is. The border and the arrow that way (T.wheelHint) flash
--- red for a moment.
-T.LIMIT_FLASH = 0.35
-function T.wheelLimit(edit, up)
-    local arrow = up and edit.wheelUp or edit.wheelDown
-    local c = T.WARN
-    if arrow then arrow:SetVertexColor(c[1], c[2], c[3], 1) end
-    edit.bg:Show()
-    T.paint(edit, c, 0.9)
-    edit.limitN = (edit.limitN or 0) + 1
-    local n = edit.limitN
-    C_Timer.After(T.LIMIT_FLASH, function()
-        if edit.limitN ~= n then return end
-        if arrow then arrow:SetVertexColor(1, 1, 1, 0.35) end
-        if edit:HasFocus() then
-            T.paint(edit, T.ACCENT, 0.9)
-        else
-            T.paint(edit, edit.restEdge or { 1, 1, 1 }, edit.restAlpha or 0.12)
-        end
-        if edit.quietLook then edit.quietLook() end
-    end)
-end
-
 -- The type scale. Every text in a window is one of these sizes, so a page
 -- can't pick a size of its own and the window reads as one thing.
 --
@@ -266,9 +244,14 @@ T.SIZE.row, T.SIZE.sub, T.SIZE.tiny, T.SIZE.bar = 12, 12, 11, 10
 T.CONTROL = {
     button   = { w = 120, h = 26, size = 14 },
     toggle   = { w = 36, h = 18, knob = 12 },
+    -- In a dense list's rows.
+    toggleSmall = { w = 26, h = 13, knob = 9 },
     range    = { h = 18, knobW = 10, knobH = 16 },
     heading  = { h = 30, size = 12, y = 7 },
-    chip     = { h = 20, size = 12, pad = 16 },
+    chip     = { h = 20, size = 12, pad = 16, bold = true, text = 0.8, fill = 0.08, edge = 0.15 },
+    chipQuiet = { h = 16, size = 11, pad = 10, bold = false, text = 0.55, fill = 0.04, edge = 0.07 },
+    -- A tag on a list row's line, like a mail's "Expired".
+    chipTag  = { h = 13, size = 9, pad = 8, bold = true, text = 0.55, fill = 0.04, edge = 0.07 },
     segment  = { h = 22, size = 13 },
     dropdown = { w = 160, h = 22, row = 22, size = 13 },
     edit     = { w = 76, h = 22, size = 14 },
@@ -946,6 +929,12 @@ end
 -- ID>, coords = { left, right, top, bottom }, w = <pixels>, h = <pixels> }.
 -- That's for small art in a bigger file, like the route's graveyard. It's
 -- drawn as it is too.
+--
+-- A piece with `grey` (T.QUEST.progress, the "?" of a quest we can't turn in
+-- yet) is drawn greyed out. The grey stays while the icon shows it, also
+-- when a renderer calls t:SetDesaturated(false). GoHUD greys only its done
+-- legs that way, and it sets false on every other leg. The next icon that
+-- isn't grey drops it.
 T.CIRCLE = [[Interface\CHARACTERFRAME\TempPortraitAlphaMask]]
 T.DOT = MEDIA .. "Dot"
 
@@ -1032,6 +1021,15 @@ function T.roundIcon(parent, size)
     wrap("Hide", function() disc:Hide() end)
     wrap("SetShown", function(on) disc:SetShown(on and not bare or false) end)
     wrap("SetAlpha", function(a) disc:SetAlpha(a) end)
+    -- Whether the icon is a grey piece, and whether the renderer asked for grey itself.
+    local grey, asked = false, false
+    local desaturate = t.SetDesaturated
+    if desaturate then
+        function t.SetDesaturated(self, on)
+            asked = on and true or false
+            desaturate(self, asked or grey)
+        end
+    end
     function t.SetIcon(self, icon, round)
         local atlas = type(icon) == "string" and not icon:find("\\", 1, true)
         local piece = type(icon) == "table"
@@ -1043,6 +1041,9 @@ function T.roundIcon(parent, size)
         bare = plain
         shape, own = 1, nil
         if atlas then
+            -- On Forever a texcoord set before SetAtlas stays and counts inside the atlas, so the
+            -- zoom of a round icon would crop an atlas's own ring (Go's mount icon).
+            self:SetTexCoord(0, 1, 0, 1)
             self:SetAtlas(icon)
             local CT = _G.C_Texture
             local info = CT and CT.GetAtlasInfo and CT.GetAtlasInfo(icon)
@@ -1059,6 +1060,9 @@ function T.roundIcon(parent, size)
         end
         fit(self)
         disc:SetShown(not bare and (not self.IsShown or self:IsShown()) and true or false)
+        local was = grey
+        grey = piece and icon.grey == true
+        if desaturate and (grey or was) then desaturate(self, asked or grey) end
     end
     return t
 end
@@ -1473,8 +1477,12 @@ end
 
 -- Ends every fade and glide now, as if its time had passed, and any fade that
 -- starts once one has ended. For the tests, which have no frames to wait for.
+-- A widget with motion of its own (GoHUD's rows) adds a function that ends it
+-- to T.finishers.
+T.finishers = {}
 function T.finishFades()
     for _ = 1, 10 do
+        for _, fn in ipairs(T.finishers) do fn() end
         if not next(fading) and not next(gliding) then return end
         fadeStep(nil, math.huge)
     end
@@ -2315,7 +2323,8 @@ end
 -- `opts.icon` puts a 14 px icon before the words (`opts.plain` leaves the
 -- icon's black edge off, for a white glyph, which shows whole at 16), about
 -- the title icon's size.
--- With no words it's an icon-only tab, 30 wide (16 between two icons). Badges: `tab:setBadge(true)` is an orange dot for something
+-- With no words it's an icon-only tab, 30 wide (16 between two icons).
+-- `opts.tile` makes that icon a tile of that size (T.tabTile). Badges: `tab:setBadge(true)` is an orange dot for something
 -- to do, `tab:setBadge(n)` a small dim count after the words (a string,
 -- like "3/18", shows as it is), and
 -- `tab:setChanged(on)` the changed mark.
@@ -2328,12 +2337,91 @@ local HEAD_TAB = { pad = 8, iconGap = 6, icon = 14, iconOnly = 30, lineOut = 4,
 -- so its box is the title icon's 16 and it looks the same size as that icon.
 HEAD_TAB.glyph = 16
 T.HEAD_TAB = HEAD_TAB
+
+-- A header tab that's a big icon (Professions). It stands on the header's
+-- bottom edge with room for the accent line under it, and its top sticks out
+-- above the header. It's always at full alpha. Under the mouse it rises a
+-- little and brightens, but the picked one doesn't. The accent line is
+-- exactly as wide as the icon.
+--
+-- The picture is in a frame of its own (`b.tile`), so only that rises. The
+-- tab itself stays put: Professions puts a secure button over its bounds.
+--
+--   up     the tile's bottom above the header's bottom
+--   gap    between two tiles
+--   lift   how far it rises under the mouse, in `time` s
+--   shine  how bright the wash under the mouse is
+--   gloss  the faint light on its top half
+T.TAB_TILE = { up = 4, gap = 6, lift = 2, time = 0.12, shine = 0.16, gloss = 0.14 }
+
+-- How far a tile of `size` sticks out above a header `head` high, risen.
+function T.tabTileOver(size, head)
+    local S = T.TAB_TILE
+    return max(0, S.up + size + S.lift - head)
+end
+
+local function tabTile(b, path, size)
+    local S = T.TAB_TILE
+    local tile = CreateFrame("Frame", nil, b)
+    tile:SetSize(size, size)
+    b.tile, b.h = tile, 0
+    b:SetSize(size + S.gap, S.up + size + S.lift)
+    b.barX, b.barW = S.gap / 2, size
+
+    -- A soft dark rim outside the icon's black edge, so the part above the
+    -- header stands out from the game world behind it.
+    local rim = T.fill(tile, { 0, 0, 0 }, 0.45, "BACKGROUND")
+    rim:SetPoint("TOPLEFT", tile, "TOPLEFT", -1, 1)
+    rim:SetPoint("BOTTOMRIGHT", tile, "BOTTOMRIGHT", 1, -1)
+    b.icon = T.icon(tile, path, size)
+    b.icon:SetPoint("CENTER", tile, "CENTER", 0, 0)
+    local gloss = tile:CreateTexture(nil, "OVERLAY", nil, 1)
+    gloss:SetPoint("TOPLEFT", tile, "TOPLEFT", 0, 0)
+    gloss:SetPoint("BOTTOMRIGHT", tile, "RIGHT", 0, 0)
+    T.fade(gloss, { 1, 1, 1 }, 0, S.gloss, "VERTICAL")
+    local shine = T.fill(tile, { 1, 1, 1 }, 0, "OVERLAY", 2)
+    shine:SetAllPoints(tile)
+    if shine.SetBlendMode then shine:SetBlendMode("ADD") end
+
+    -- `b.h` is how far into its hover look it is, 0 to 1.
+    local function draw()
+        local h = T.EASE_OUT(b.h)
+        tile:ClearAllPoints()
+        tile:SetPoint("BOTTOM", b, "BOTTOM", 0, S.up + S.lift * h)
+        shine:SetColorTexture(1, 1, 1, S.shine * h)
+    end
+    local function goal()
+        local enabled = not b.IsEnabled or b:IsEnabled()
+        return enabled and b.over and not b.on and 1 or 0
+    end
+    local function ease(self, elapsed)
+        local to, step = goal(), (elapsed or 0) / S.time
+        b.h = b.h < to and min(to, b.h + step) or max(to, b.h - step)
+        draw()
+        if b.h == to then self:SetScript("OnUpdate", nil) end
+    end
+    -- A tab that isn't on show takes its look at once.
+    function b:paintTile()
+        local to = goal()
+        if b:IsVisible() and b.h ~= to then return tile:SetScript("OnUpdate", ease) end
+        tile:SetScript("OnUpdate", nil)
+        b.h = to
+        draw()
+    end
+    b:HookScript("OnHide", function()
+        b.over = false
+        b:paintTile()
+    end)
+end
+
 local function headTab(parent, label, h, opts)
     local S = HEAD_TAB
     local b = CreateFrame("Button", nil, parent)
     b:SetHeight(h or 35)
     b.head = true
-    if opts.icon then
+    if opts.tile then
+        tabTile(b, opts.icon, opts.tile)
+    elseif opts.icon then
         b.icon = T.icon(b, opts.icon, opts.plain and S.glyph or S.icon, opts.plain)
         if opts.plain then
             b.icon.whole = true
@@ -2366,6 +2454,7 @@ local function headTab(parent, label, h, opts)
         local text = self.label:GetText() or ""
         local words = text ~= ""
         self.label:SetShown(words)
+        if self.tile then return end
         if self.icon and not words then
             self.icon:ClearAllPoints()
             self.icon:SetPoint("CENTER", self, "CENTER", 0, 0)
@@ -2404,7 +2493,7 @@ local function headTab(parent, label, h, opts)
 
     function b:alphaNow()
         local enabled = not self.IsEnabled or self:IsEnabled()
-        return not enabled and TAB_ALPHA.disabled or self.on and TAB_ALPHA.on
+        return not enabled and TAB_ALPHA.disabled or (self.on or self.tile) and TAB_ALPHA.on
                or self.over and TAB_ALPHA.hover or TAB_ALPHA.off
     end
     function b:fadeTo(a)
@@ -2415,6 +2504,7 @@ local function headTab(parent, label, h, opts)
     -- `slow` fades the words to their alpha (a pick that slides), rather
     -- than setting it at once (the mouse, a pick that doesn't).
     function b:paint(slow)
+        if self.tile then self:paintTile() end
         local a = self:alphaNow()
         local L = parent.tabLine
         if slow and L and self.alpha and self.alpha ~= a then return L:fade(self, self.alpha, a) end
@@ -2561,8 +2651,10 @@ function T.tabStrip(parent, items, opts)
         return x
     end
 
+    -- A tab kept from the last list stays shown, so a new list never hides
+    -- and shows it again in one frame.
     function s:setTabs(list)
-        for _, b in ipairs(self.tabs) do b:Hide() end
+        local old = self.tabs
         self.tabs, self.byKey = {}, {}
         for i, it in ipairs(list or {}) do
             local key = it.key == nil and i or it.key
@@ -2576,6 +2668,9 @@ function T.tabStrip(parent, items, opts)
             b.item = it
             b:Show()
             self.tabs[i], self.byKey[key] = b, b
+        end
+        for _, b in ipairs(old) do
+            if self.byKey[b.key] ~= b then b:Hide() end
         end
         if self.key ~= nil and not self.byKey[self.key] then self.key = nil end
         for _, b in ipairs(self.tabs) do b:light(b.key == self.key) end
@@ -2612,10 +2707,12 @@ end
 
 -- A switch, EUI's toggle: a track that fills with the accent when on, and a
 -- square knob that slides to the side it is on. `toggle:show(on, enabled)`
--- paints it. The slide is a short ease rather than a jump.
-function T.toggle(parent)
-    local size = T.CONTROL.toggle
+-- paints it. The slide is a short ease rather than a jump. `small` is for the
+-- rows of a dense list.
+function T.toggle(parent, small)
+    local size = small and T.CONTROL.toggleSmall or T.CONTROL.toggle
     local W, KNOB = size.w, size.knob
+    local INSET = (size.h - KNOB) / 2
     local c = CreateFrame("CheckButton", nil, parent)
     c:SetSize(W, size.h)
     c.track = T.fill(c, { 1, 1, 1 }, 1, "BACKGROUND")
@@ -2624,18 +2721,18 @@ function T.toggle(parent)
     c.knob = c:CreateTexture(nil, "ARTWORK")
     c.knob:SetSize(KNOB, KNOB)
     c.knob:SetColorTexture(1, 1, 1, 1)
-    c.x = 3
+    c.x = INSET
 
-    local travel = W - KNOB - 6
+    local travel = W - KNOB - 2 * INSET
     local function place(self, x)
         self.x = x
         self.knob:ClearAllPoints()
         self.knob:SetPoint("LEFT", self, "LEFT", x, 0)
     end
-    place(c, 3)
+    place(c, INSET)
 
     local function onUpdate(self, elapsed)
-        local goal = self.goal or 3
+        local goal = self.goal or INSET
         local step = (elapsed or 0.016) * 220
         if math.abs(goal - self.x) <= step then
             place(self, goal)
@@ -2657,7 +2754,7 @@ function T.toggle(parent)
             self.track:SetColorTexture(0.27, 0.28, 0.31, 0.65 * a)
             self.knob:SetColorTexture(1, 1, 1, 0.5 * a)
         end
-        local goal = on and (3 + travel) or 3
+        local goal = on and (INSET + travel) or INSET
         self.goal = goal
         if self.x ~= goal then
             if self.IsVisible and self:IsVisible() then
@@ -2721,6 +2818,105 @@ function T.setText(edit, text)
     edit:SetText(text)
     edit:SetCursorPosition(0)
     return true
+end
+
+-- An edit box with a number that the mouse wheel changes, like a count. Every
+-- box the wheel changes is one of these, so they all behave the same.
+--
+--   e = T.wheelEdit(parent, w, h, {
+--       get = function(e) end,         -- its number, or nil when the wheel does nothing
+--       set = function(e, n, delta) end,  -- takes the new number
+--       range = function(e) end,       -- the least and the most (1 and no limit)
+--       step = 1,                      -- what one turn changes
+--       whole = true,                  -- a turn past the range does nothing
+--       show = function(e) end,        -- shows the new number, when it isn't
+--                                      -- the box's own text
+--       tip = "How many to buy",       -- the tooltip's title, or a function
+--       tipLines = {},                 -- lines under it
+--       verb = "change it",            -- what the tooltip says Scroll does
+--       hint = false,                  -- no arrows inside its left end
+--   })
+--
+-- Shift moves it ten steps. A turn that can't go further flashes the box. A
+-- number typed but not entered yet counts first. It's numeric and has no
+-- scripts for Enter, Escape or losing focus: those are the caller's.
+do
+    local LIMIT_FLASH = 0.35
+
+    -- The dim up and down arrows. The text keeps clear of them.
+    local function hint(e)
+        local up = T.chevron(e, 8, 0.35)
+        up:SetTexCoord(0, 1, 1, 0)
+        up:SetPoint("BOTTOM", e, "LEFT", 9, -1)
+        local down = T.chevron(e, 8, 0.35)
+        down:SetPoint("TOP", e, "LEFT", 9, 1)
+        if e.SetTextInsets then e:SetTextInsets(16, 6, 0, 0) end
+        e.wheelUp, e.wheelDown = up, down
+    end
+
+    -- The border and the arrow that way flash red for a moment.
+    local function limit(e, up)
+        local arrow = up and e.wheelUp or not up and e.wheelDown or nil
+        local c = T.WARN
+        if arrow then arrow:SetVertexColor(c[1], c[2], c[3], 1) end
+        e.bg:Show()
+        T.paint(e, c, 0.9)
+        e.limitN = (e.limitN or 0) + 1
+        local n = e.limitN
+        C_Timer.After(LIMIT_FLASH, function()
+            if e.limitN ~= n then return end
+            if arrow then arrow:SetVertexColor(1, 1, 1, 0.35) end
+            if e:HasFocus() then
+                T.paint(e, T.ACCENT, 0.9)
+            else
+                T.paint(e, e.restEdge or { 1, 1, 1 }, e.restAlpha or 0.12)
+            end
+            if e.quietLook then e.quietLook() end
+        end)
+    end
+
+    -- T.setText leaves a box alone while it has focus, but a wheel turn is
+    -- the player's own edit. Without this, a focused box kept its old number,
+    -- and leaving it put that number back.
+    local function put(e, text)
+        if e:GetText() ~= text then e:SetText(text) end
+    end
+
+    function T.wheelEdit(parent, w, h, opt)
+        local e = T.edit(parent, w, h)
+        e.put = put
+        if e.SetNumeric then e:SetNumeric(true) end
+        if opt.hint ~= false then hint(e) end
+        if e.EnableMouseWheel then e:EnableMouseWheel(true) end
+        e:SetScript("OnMouseWheel", chargeCaller(function(self, delta)
+            local n = opt.get(self)
+            if not n then return end
+            if not opt.show and self:HasFocus() then n = tonumber(self:GetText()) or n end
+            local lo, hi
+            if opt.range then lo, hi = opt.range(self) end
+            lo = lo or 1
+            -- More than the most may be typed. A turn up doesn't pull it down.
+            hi = max(hi or math.huge, n)
+            local by = (opt.step or 1) * ((_G.IsShiftKeyDown and _G.IsShiftKeyDown()) and 10 or 1)
+            local to = n + (delta > 0 and by or -by)
+            if opt.whole and (to < lo or to > hi) then return limit(self, delta > 0) end
+            to = max(lo, min(hi, to))
+            if to == n then return limit(self, delta > 0) end
+            opt.set(self, to, delta)
+            if opt.show then return opt.show(self) end
+            local now = opt.get(self)
+            if now then put(self, tostring(now)) end
+        end, "OnMouseWheel"))
+        e:SetScript("OnEnter", function(self)
+            local title = opt.tip
+            if type(title) == "function" then title = title(self) end
+            if not title then return end
+            T.tip(self, title, opt.tipLines,
+                  { { "Scroll", opt.verb or "change it" }, { "Shift-scroll", "change by 10" } })
+        end)
+        e:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        return e
+    end
 end
 
 -- One segment of a choice: the chosen one is filled with the accent, the
@@ -2801,11 +2997,11 @@ function T.segments(parent, items, opts)
             T.paint(self, S.edge, 1)
             if it.tip and _G.GameTooltip then _G.GameTooltip:Hide() end
         end)
-        s:SetScript("OnClick", function(self)
+        s:SetScript("OnClick", chargeCaller(function(self)
             if not row.enabled then return end
             local pick = row.pick or opts.pick
             if pick then pick(self.key) end
-        end)
+        end, "OnClick"))
         row.segs[i] = s
         x = x + w - 1
     end
@@ -2986,15 +3182,19 @@ end
 -- text's own case unless `caps`. With no `color` it's the plain grey chip.
 -- The words are cut at `chip.maxW` when it's set. A status, not a control:
 -- a chip that's clicked is T.chipButton.
-function T.chip(parent)
-    local size = T.CONTROL.chip
+--
+-- `opts.quiet` is a smaller, fainter chip, for details under a title that come
+-- several to a row, like an auto roll's conditions. `opts.tag` is smaller
+-- still, a tag on a list row's line.
+function T.chip(parent, opts)
+    local size = opts and (opts.tag and T.CONTROL.chipTag or opts.quiet and T.CONTROL.chipQuiet) or T.CONTROL.chip
     local pad = size.pad
     local c = CreateFrame("Frame", nil, parent)
     c:SetHeight(size.h)
-    c.bg = T.fill(c, { 1, 1, 1 }, 0.08)
+    c.bg = T.fill(c, { 1, 1, 1 }, size.fill)
     c.bg:SetAllPoints(c)
-    T.border(c, { 1, 1, 1 }, 0.15)
-    c.label = T.text(c, size.size, true, 1)
+    T.border(c, { 1, 1, 1 }, size.edge)
+    c.label = T.text(c, size.size, size.bold, 1)
     c.label:SetPoint("CENTER", c, "CENTER", 0, 0)
     if c.label.SetWordWrap then c.label:SetWordWrap(false) end
     function c:show(text, color, caps)
@@ -3006,9 +3206,9 @@ function T.chip(parent)
             self.bg:SetColorTexture(color[1], color[2], color[3], 0.12)
             T.paint(self, color, 0.45)
         else
-            self.label:SetTextColor(1, 1, 1, 0.8)
-            self.bg:SetColorTexture(1, 1, 1, 0.08)
-            T.paint(self, { 1, 1, 1 }, 0.15)
+            self.label:SetTextColor(1, 1, 1, size.text)
+            self.bg:SetColorTexture(1, 1, 1, size.fill)
+            T.paint(self, { 1, 1, 1 }, size.edge)
         end
         local w = floor((self.label:GetStringWidth() or 40) + pad)
         if self.maxW and w > self.maxW then
@@ -3581,6 +3781,84 @@ local function menuRow(menu)
     return r
 end
 
+-- A menu item that does what only the game's own code may do, like setting a
+-- main tank (SetPartyAssignment), carries the attributes of a secure action
+-- button in `secure`, and the click then goes through one:
+--
+--   local it = root:CreateButton("Main tank")
+--   it.secure = { type = "maintank", action = "toggle", unit = "raid7" }
+--
+-- Called from our click handler, the game blocks the call and blames us
+-- (ADDON_ACTION_FORBIDDEN). So we lay an invisible secure button over the
+-- row, and the game runs the action itself on the mouse click. The menu
+-- closes after it, since what the action changed reaches us a moment later.
+--
+-- The game won't let us move, show or hide a secure button in combat, nor
+-- the frames it's parented or anchored to. So the button is parented to
+-- UIParent, never to the menu, and it comes off the row when the menu closes
+-- and as combat starts. A row only gets one out of combat. In combat the item
+-- falls back to its plain `click`, if it has one.
+local secureFree = {}
+
+local function detachSecure(r)
+    local b = r.secureBtn
+    if not b or InCombatLockdown() then return end
+    r.secureBtn, b.row = nil, nil
+    b:Hide()
+    b:ClearAllPoints()
+    for k in pairs(b.keys) do b:SetAttribute(k, nil) end
+    b.keys = {}
+    secureFree[#secureFree + 1] = b
+end
+
+local function attachSecure(r, attrs)
+    detachSecure(r)
+    if InCombatLockdown() or not C_XMLUtil or not C_XMLUtil.GetTemplateInfo
+       or not C_XMLUtil.GetTemplateInfo("SecureActionButtonTemplate") then
+        return false
+    end
+    local b = table.remove(secureFree)
+    if not b then
+        b = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
+        b:RegisterForClicks("AnyUp")
+        b:SetFrameStrata("FULLSCREEN_DIALOG")
+        b.keys = {}
+        -- The row under it doesn't see the mouse any more, so it lights up
+        -- and opens or closes submenus from here.
+        b:SetScript("OnEnter", function(self)
+            local row = self.row
+            local f = row and row:GetScript("OnEnter")
+            if f then f(row) end
+        end)
+        b:SetScript("OnLeave", function(self)
+            local row = self.row
+            local f = row and row:GetScript("OnLeave")
+            if f then f(row) end
+        end)
+        b:SetScript("PostClick", function() closeMenus() end)
+    end
+    for k, v in pairs(attrs) do
+        b:SetAttribute(k, v)
+        b.keys[k] = true
+    end
+    b.row, r.secureBtn = r, b
+    b:SetPoint("TOPLEFT", r, "TOPLEFT")
+    b:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT")
+    b:SetFrameLevel(r:GetFrameLevel() + 5)
+    b:Show()
+    return true
+end
+
+-- Combat is about to start: take every secure button off its row while we
+-- still may. The game fires this just before it locks them.
+local secureWatch = CreateFrame("Frame")
+secureWatch:RegisterEvent("PLAYER_REGEN_DISABLED")
+secureWatch:SetScript("OnEvent", function()
+    for _, m in pairs(menus) do
+        for _, r in ipairs(m.rows) do detachSecure(r) end
+    end
+end)
+
 local function menuFrame(level)
     local m = menus[level]
     if m then return m end
@@ -3605,6 +3883,7 @@ local function menuFrame(level)
     -- A menu that closes takes its open submenus with it.
     m:SetScript("OnHide", function(self)
         if level == 1 then listen() end
+        for _, r in ipairs(self.rows) do detachSecure(r) end
         local deeper = menus[level + 1]
         if deeper then deeper:Hide() end
     end)
@@ -3731,11 +4010,17 @@ function T.openMenu(desc, level, row, under)
             r.label:SetText("")
         end
         r:Show()
+        if it.secure and not it.disabled then
+            attachSecure(r, it.secure)
+        else
+            detachSecure(r)
+        end
         y = y + h
     end
     for i = #desc.items + 1, #m.rows do
         m.rows[i]:Hide()
         m.rows[i].item = nil
+        detachSecure(m.rows[i])
     end
     m:SetSize(floor(w + 2), y + 1)
     m:ClearAllPoints()
@@ -4795,14 +5080,15 @@ end
 -- A tooltip with a white title, then `lines` (T.tipAdd), then the key
 -- `hints` under a blank line. `opts` is where it goes ("RIGHT", the default,
 -- "TOP", "BOTTOM", "LEFT", "CURSOR", "NONE"), or a table
--- { anchor, x, y, color }: the place, an offset from it, and the colour of
--- lines that don't give their own.
+-- { anchor, x, y, color, wrap }: the place, an offset from it, the colour of
+-- lines that don't give their own, and whether a long title wraps like the
+-- lines do. Without `wrap` a long title makes the tooltip as wide as it is.
 function T.tip(owner, title, lines, hints, opts)
     local tip = _G.GameTooltip
     if not tip then return end
-    local anchor, x, y, color = opts, nil, nil, nil
+    local anchor, x, y, color, wrap = opts, nil, nil, nil, nil
     if type(opts) == "table" then
-        anchor, x, y, color = opts.anchor, opts.x, opts.y, opts.color
+        anchor, x, y, color, wrap = opts.anchor, opts.x, opts.y, opts.color, opts.wrap
     end
     anchor = tipAnchor(anchor)
     if x or y then
@@ -4810,7 +5096,7 @@ function T.tip(owner, title, lines, hints, opts)
     else
         tip:SetOwner(owner, anchor)
     end
-    tip:SetText(title, 1, 1, 1)
+    if wrap then tip:SetText(title, 1, 1, 1, 1, true) else tip:SetText(title, 1, 1, 1) end
     T.tipAdd(tip, nil, lines, hints, color)
     T.tipDone(tip)
 end
@@ -4825,9 +5111,9 @@ end
 --
 -- Each dialog keeps its own question. A name box may still be open when a
 -- yes or no comes up, like Save as asking to replace a plan, and its Accept
--- must answer the name, never the other question. Without the game's
--- popups (the tests) a question answers itself: yes, or the line it starts
--- with.
+-- must answer the name, never the other question. A second question of the
+-- same kind takes the first one's place. Without the game's popups (the
+-- tests) a question answers itself: yes, or the line it starts with.
 local asking = {}
 -- The longest line a player may type.
 local ASK_LETTERS = 120
@@ -4845,6 +5131,9 @@ local function dialog(key, withBox)
         timeout = 0,
         whileDead = true,
         hideOnEscape = true,
+        -- When one is already open, the game cancels it first unless we say not to. That
+        -- cancel came after we noted the new question, so its Yes did nothing.
+        noCancelOnReuse = true,
         OnShow = function(self)
             local box = self and (self.editBox or self.EditBox)
             local a = asking[key]
@@ -4857,19 +5146,24 @@ local function dialog(key, withBox)
             local a = asking[key]
             asking[key] = nil
             if not a then return end
-            if not withBox then return a.fn() end
-            local box = self and (self.editBox or self.EditBox)
-            local text = box and box:GetText()
-            text = text and text:match("^%s*(.-)%s*$")
-            if text and (text ~= "" or a.empty) then a.fn(text) end
+            if not withBox then
+                a.fn()
+            else
+                local box = self and (self.editBox or self.EditBox)
+                local text = box and box:GetText()
+                text = text and text:match("^%s*(.-)%s*$")
+                if text and (text ~= "" or a.empty) then a.fn(text) end
+            end
+            -- A yes that asks again is in the same dialog, and true keeps the game from
+            -- closing it.
+            return asking[key] ~= nil
         end,
         OnCancel = function() asking[key] = nil end,
     }
     if withBox then
         d.EditBoxOnEnterPressed = function(self)
             local parent = self:GetParent()
-            d.OnAccept(parent)
-            parent:Hide()
+            if not d.OnAccept(parent) then parent:Hide() end
         end
         d.EditBoxOnEscapePressed = function(self) self:GetParent():Hide() end
     end

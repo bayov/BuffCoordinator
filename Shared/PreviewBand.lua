@@ -129,11 +129,69 @@ local function hideTooltip()
     if GameTooltip then GameTooltip:Hide() end
 end
 
--- Every band made so far, so a change of picture reaches them all.
+-- Every band and backdrop made so far, so a change of picture reaches them
+-- all.
 local bands = setmetatable({}, { __mode = "v" })
 
 function PB.restyleAll()
     for _, band in pairs(bands) do band.restyle() end
+end
+
+-- PB.backdrop(frame, art) -> frame
+--
+-- The band's background on a frame of our own: the grey, the picture behind
+-- the example with its veil, and the faint edge. The Action Bars window puts
+-- its bars on one, so they sit on a piece of the game world as they do on
+-- screen. `art` is the band's `opts.art`. The picture is cut to the frame's
+-- shape from its middle, so it isn't stretched, and it follows a change of
+-- picture on the General page like the bands do.
+--
+-- It answers `frame`, with `frame.restyle()` to read the picture again.
+function PB.backdrop(frame, art)
+    frame.bg = T.fill(frame, T.PREVIEW or BG, 1, "BACKGROUND")
+    frame.bg:SetAllPoints(frame)
+    frame.art = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    frame.art:SetAllPoints(frame)
+    frame.veil = T.fill(frame, { 0, 0, 0 }, 0, "BACKGROUND", 2)
+    frame.veil:SetAllPoints(frame)
+    T.border(frame, WHITE, 0.06)
+
+    function frame.fitArt(bw, bh)
+        local def = frame.artDef
+        if not def or bw <= 0 or bh <= 0 then return end
+        local l, r, t, b = unpack(def.coords or { 0, 1, 0, 1 })
+        local want = bw / bh
+        local aspect = def.aspect or 4 / 3
+        if want > aspect then
+            local keep = (b - t) * aspect / want
+            local mid = (t + b) / 2
+            t, b = mid - keep / 2, mid + keep / 2
+        else
+            local keep = (r - l) * want / aspect
+            local mid = (l + r) / 2
+            l, r = mid - keep / 2, mid + keep / 2
+        end
+        frame.art:SetTexCoord(l, r, t, b)
+    end
+
+    function frame.restyle()
+        local def, dim = nil, 0
+        if art then def, dim = art() end
+        frame.artDef = def
+        if def then
+            frame.art:SetTexture(def.file)
+            frame.art:Show()
+            frame.veil:SetColorTexture(0, 0, 0, dim or 0.6)
+            frame.veil:Show()
+            frame.fitArt(frame:GetWidth() or 0, frame:GetHeight() or 0)
+        else
+            frame.art:Hide()
+            frame.veil:Hide()
+        end
+    end
+    frame.restyle()
+    bands[#bands + 1] = frame
+    return frame
 end
 
 function PB.new(parent, build, opts)
@@ -148,14 +206,7 @@ function PB.new(parent, build, opts)
 
     local band = CreateFrame("Frame", nil, parent)
     if band.SetClipsChildren then band:SetClipsChildren(true) end
-    band.bg = T.fill(band, T.PREVIEW or BG, 1, "BACKGROUND")
-    band.bg:SetAllPoints(band)
-    band.art = band:CreateTexture(nil, "BACKGROUND", nil, 1)
-    band.art:SetAllPoints(band)
-    band.veil = T.fill(band, { 0, 0, 0 }, 0, "BACKGROUND", 2)
-    band.veil:SetAllPoints(band)
-    T.border(band, WHITE, 0.06)
-    bands[#bands + 1] = band
+    PB.backdrop(band, opts.art)
     band.scroll = T.hscroll(band, band)
     band.stage = band.scroll.child
 
@@ -527,41 +578,7 @@ function PB.new(parent, build, opts)
         end)
     end
 
-    -- The art cut to the band's shape, from its middle, so it isn't stretched.
-    local function fitArt(bw, bh)
-        local art = band.artDef
-        if not art or bw <= 0 or bh <= 0 then return end
-        local l, r, t, b = unpack(art.coords or { 0, 1, 0, 1 })
-        local want = bw / bh
-        local aspect = art.aspect or 4 / 3
-        if want > aspect then
-            local keep = (b - t) * aspect / want
-            local mid = (t + b) / 2
-            t, b = mid - keep / 2, mid + keep / 2
-        else
-            local keep = (r - l) * want / aspect
-            local mid = (l + r) / 2
-            l, r = mid - keep / 2, mid + keep / 2
-        end
-        band.art:SetTexCoord(l, r, t, b)
-    end
-
-    function band.restyle()
-        local art, dim = nil, 0
-        if opts.art then art, dim = opts.art() end
-        band.artDef = art
-        if art then
-            band.art:SetTexture(art.file)
-            band.art:Show()
-            band.veil:SetColorTexture(0, 0, 0, dim or 0.6)
-            band.veil:Show()
-            fitArt(band:GetWidth() or 0, band:GetHeight() or 0)
-        else
-            band.art:Hide()
-            band.veil:Hide()
-        end
-    end
-    band.restyle()
+    local fitArt = band.fitArt
 
     local height = 0
     function band.update()

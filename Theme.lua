@@ -42,7 +42,7 @@ T.CONTROL = {
 T.GREY_HOVER = true
 
 -- What a colour means, the same everywhere: on the cards, in the constraints
--- panel, in the legend, on the HUD, the coverage strip and the raid pane.
+-- panel, in the legend, on the HUD, Group buffs and the raid pane.
 -- One colour, one meaning:
 --   hand     gold    set by hand
 --   bad      red     missing, or set by hand but it can't be done
@@ -74,12 +74,12 @@ T.DIM = "|cff8c8c8c"
 T.LEGEND = {
     { color = "hand", word = "Gold", text = "An override. A gold dot after a name, or a gold line under an icon." },
     { color = "bad", word = "Red",
-      text = "Missing, an override that can't be done, or one that leaves someone without a buff." },
+      text = "Missing, or an override that can't be done." },
     { color = "low", word = "Orange",
-      text = "Running out soon, nobody here can give it, or an override gives someone a buff they rank lower." },
+      text = "Running out soon, nobody here can give it, or an override that costs someone a buff." },
     { color = "up", word = "Green", text = "Up, or blessings a player set for themselves." },
     { color = "idle", word = "Grey", text = "Not here, not needed, or an override that does nothing." },
-    { color = "changed", word = "Blue", text = "Changed in your draft." },
+    { color = "changed", word = "Blue", text = "Changed in your draft, or moved by your last change." },
 }
 
 -- A colour of T.COLOR (or any { r, g, b }) as the start of a coloured run of
@@ -95,7 +95,7 @@ function T.line(text, key)
     return { text, c[1], c[2], c[3] }
 end
 
--- The largest size of the DOWNRANK word that fits an icon, and the smallest
+-- The largest size of the LOW RANK word that fits an icon, and the smallest
 -- we'd still read. An icon narrower than that gets the smallest, a little
 -- wider than itself.
 --
@@ -103,27 +103,41 @@ end
 -- steps left it a full size smaller than it had to be on a 38 wide raid buff
 -- icon (ticket #50).
 local DOWNRANK_SIZES = { 12, 11.5, 11, 10.5, 10, 9.5, 9, 8.5, 8, 7.5, 7, 6.5, 6 }
+-- The plate behind the word, so it reads as a label on the icon rather than
+-- text over its art.
+local PLATE_ALPHA = 0.6
 
--- Shows or hides the DOWNRANK word along the top of icon `f`, in `color`
--- (orange by default), fitting `room` wide (the icon's width by default).
--- `drop` moves it further down, to clear other text on that edge. `scale`
--- makes the word that much bigger than what fits, like 1.2 on the widgets'
--- icons, where the user wanted it larger even if it pokes past the edges
--- (ticket #50).
+-- Shows or hides the LOW RANK word along the top of icon `f`, in `color`
+-- (red by default), fitting `room` wide (the icon's
+-- width by default). `drop` moves it further down, to clear other text on
+-- that edge. `scale` makes the word that much bigger than what fits, like
+-- 1.2 on the HUDs' icons, where the user wanted it larger even if it pokes
+-- past the edges (ticket #50). A black plate as wide as the icon sits
+-- behind it, a pixel past the text above and below.
+--
+-- It answers how far down from the icon's top the plate ends, in `f`'s
+-- units, or 0 when the word is off, so the countdown can sit clear of it.
 function T.downrank(f, on, color, room, drop, scale)
     local tag = f.downrankTag
     if not on then
-        if tag then tag:Hide() end
-        return
+        if tag then
+            tag:Hide()
+            tag.plate:Hide()
+        end
+        return 0
     end
     if not tag then
-        tag = (f.over or f):CreateFontString(nil, "OVERLAY")
+        local holder = f.over or f
+        tag = holder:CreateFontString(nil, "OVERLAY")
         tag:SetJustifyH("CENTER")
         tag:SetWordWrap(false)
+        tag.plate = holder:CreateTexture(nil, "ARTWORK")
+        tag.plate:SetColorTexture(0, 0, 0, PLATE_ALPHA)
         f.downrankTag = tag
     end
+    local p = T.pixel(f)
     room = room or f:GetWidth()
-    local y = -(drop or 0) - 2 * T.pixel(f)
+    local y = -(drop or 0) - 2 * p
     local fits = T.BOLD .. room .. "/" .. (scale or 1) .. "/" .. y .. "/" .. f:GetWidth()
     if f.downrankFits ~= fits then
         f.downrankFits = fits
@@ -137,7 +151,8 @@ function T.downrank(f, on, color, room, drop, scale)
             tag:SetText(NS.Tracking.DOWNRANK)
             if tag:GetStringWidth() <= fit then break end
         end
-        if scale and scale ~= 1 then tag:SetFont(T.BOLD, size * scale, "OUTLINE") end
+        if scale and scale ~= 1 then size = size * scale end
+        tag:SetFont(T.BOLD, size, "OUTLINE")
         -- We anchor the word to both edges of the icon, the same distance out
         -- on each side, and center it in there. Anchored by its top middle
         -- alone, the game rounded its left edge to a pixel and the word sat
@@ -146,10 +161,22 @@ function T.downrank(f, on, color, room, drop, scale)
         tag:ClearAllPoints()
         tag:SetPoint("TOPLEFT", f, "TOPLEFT", -pad, y)
         tag:SetPoint("TOPRIGHT", f, "TOPRIGHT", pad, y)
+        -- The plate goes by the font's size (in `f`'s units, like the
+        -- string) rather than the string's height, which some clients answer
+        -- as 0 before a frame is drawn.
+        local h = size
+        local plate = tag.plate
+        plate:ClearAllPoints()
+        plate:SetPoint("TOPLEFT", f, "TOPLEFT", 0, y + p)
+        plate:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, y + p)
+        plate:SetHeight(h + 2 * p)
+        f.downrankBottom = -y + h + p
     end
-    color = color or T.COLOR.low
+    color = color or T.COLOR.bad
     tag:SetTextColor(color[1], color[2], color[3], 1)
     tag:Show()
+    tag.plate:Show()
+    return f.downrankBottom or 0
 end
 
 -- =============================================================

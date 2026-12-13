@@ -24,8 +24,9 @@
 -- after we switch away. In combat we can't read it again, so tabbing to an
 -- add and back to the boss keeps the boss's debuffs.
 --
--- DOWNRANK. A buff of a lower rank than its assigned giver should have at
--- their level still counts as up, but the icons and tooltips say DOWNRANK.
+-- LOW RANK. A buff of a lower rank than its assigned giver should have at
+-- their level still counts as up, but the icons say LOW RANK and the
+-- tooltips "Low rank:", in the running out colour.
 -- Their level is all we can go by for other players, since we can't see which
 -- ranks they trained (Tr.lowRank).
 --
@@ -70,8 +71,7 @@
 -- before the fight doesn't look up on them.
 --
 -- WHOSE BUFFS. We read the buffs of our own assignments. While the window is
--- open, for the coverage strip of a leader or an assistant (Coverage.lua),
--- while Group buffs shows (GroupBuffs.lua), and when we run the board and
+-- open, while Group buffs shows (GroupBuffs.lua), and when we run the board and
 -- whisper (on ready checks or when buffs run out), we read every
 -- assignment's too.
 --
@@ -216,6 +216,23 @@ function Tr.hidden()
     return false
 end
 
+-- Whether we're in a battleground or arena where the game hides every aura
+-- until the match ends.
+--
+-- In a dungeon or raid the auras come back after each fight, so what we read
+-- before it stays worth showing. In a battleground we never read anyone. Each
+-- death still counts as losing every buff, but we can't see the rebuff, so
+-- after a while everyone would look unbuffed.
+function Tr.blind()
+    local inside, kind
+    if IsInInstance then inside, kind = IsInInstance() end
+    if not inside or (kind ~= "pvp" and kind ~= "arena") then return false end
+    local S = _G.C_Secrets
+    if not (S and S.ShouldAurasBeSecret) then return false end
+    local ok, yes = pcall(S.ShouldAurasBeSecret)
+    return ok and yes == true
+end
+
 -- =============================================================
 -- Reading
 -- =============================================================
@@ -334,7 +351,7 @@ local function learnId(b, id)
 end
 
 -- The Camp Benefits spell.
--- source: wago Spell 1229741 1.60.1.71037
+-- source: wago Spell 1229741 1.60.1.71346
 local CAMP_BENEFITS = 1229741
 
 -- The text of aura `a` on `unit`, or nil when the game won't say.
@@ -487,11 +504,10 @@ local function readOne(b, auras, unsure, old)
 end
 
 -- Whether we read every assignment's buffs, not only our own: while the
--- window, the coverage strip or Group buffs shows them, or when we run the board and
+-- window or Group buffs shows them, or when we run the board and
 -- whisper givers what's missing on a ready check.
 function Tr.readsAll()
     if NS.Config and NS.Config.shown() then return true end
-    if NS.Coverage and NS.Coverage.reading() then return true end
     if NS.GroupBuffs and NS.GroupBuffs.reading() then return true end
     local S = NS.Sync
     return R.grouped() and not NS.mock and S ~= nil and S.isHost()
@@ -870,8 +886,10 @@ function Tr.betterRank(b, m, s)
     return i ~= nil and i > s.rank
 end
 
--- The word on an icon whose buff is of too low a rank.
-Tr.DOWNRANK = "DOWNRANK"
+-- The word on an icon whose buff is of too low a rank, and how a tooltip
+-- line about it starts. The words the blessing lines use too ("low rank").
+Tr.DOWNRANK = "LOW RANK"
+Tr.LOW_RANK = "Low rank"
 
 -- The rank assignment `a`'s giver should have put on player `m` at their
 -- level, when read `s` of `b` is below it. Otherwise nil, and also when we
@@ -906,17 +924,17 @@ local function lowParts(low, limit)
     return parts
 end
 
--- A tooltip line of them, like "DOWNRANK: Tor rank 2/4, Lia rank 1/4".
+-- A tooltip line of them, like "Low rank: Tor rank 2/4, Lia rank 1/4".
 function Tr.lowLine(low, limit)
     local parts = lowParts(low, limit)
-    return parts and format("%s: %s", Tr.DOWNRANK, table.concat(parts, ", ")) or nil
+    return parts and format("%s: %s", Tr.LOW_RANK, table.concat(parts, ", ")) or nil
 end
 
--- The same as tooltip lines, "DOWNRANK:" and then a line for each player.
+-- The same as tooltip lines, "Low rank:" and then a line for each player.
 function Tr.lowLines(low, limit)
     local parts = lowParts(low, limit)
     if not parts then return nil end
-    table.insert(parts, 1, Tr.DOWNRANK .. ":")
+    table.insert(parts, 1, Tr.LOW_RANK .. ":")
     return parts
 end
 
@@ -1198,6 +1216,10 @@ status = function(a)
                  stacks = s and s.stacks or 0, unknown = s == nil }
     end
     local st = { have = 0, want = 0, missing = {}, dead = {}, unknown = 0, expires = 0, by = {}, low = {} }
+    -- A buff that comes up on its own in a fight (Dark Inspiration) is down
+    -- between fights, and the game hides auras in them, so we'd only ever
+    -- read it missing. We don't count it at all.
+    if a.buff and a.buff.proc then return st end
     local wait = a.backup and (NS.Options.get("backupDelay") or 0) or nil
     for _, t in ipairs(NS.Duties.targets(a)) do
         local m, b = t.m, t.b
@@ -1218,7 +1240,7 @@ status = function(a)
                 local left = s.expires > 0 and s.expires - now or math.huge
                 -- We only judge the rank of the plan's own buff. In a party
                 -- another blessing can stand in for Kings, and then a Might
-                -- of rank 6/7 said DOWNRANK under Kings, which has one rank.
+                -- of rank 6/7 said LOW RANK under Kings, which has one rank.
                 -- That Might may also come from another paladin, whose
                 -- level we'd be judging by this giver's.
                 local own = up == b
@@ -1395,6 +1417,16 @@ local function readTouched()
     end
     changedIfRead()
 end
+
+-- A scan of the roster found players dead or back before their health
+-- changed told us. The HUD and the pages show it now, and reading just those
+-- players notes the buffs the dead lost.
+NS.listen("life", function(list)
+    changed()
+    if Tr.hidden() then return end
+    for _, m in ipairs(list) do touched[m.unit] = true end
+    within("readTouched", 0.2, readTouched)
+end)
 
 -- Whether we may read aura `a` of a UNIT_AURA change.
 local function clear(a)

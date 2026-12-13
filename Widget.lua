@@ -43,22 +43,25 @@ NS.Widget = Wd
 local function previewing() return NS.HUD ~= nil and NS.HUD.previewing() end
 local function moving() return NS.HUD ~= nil and NS.HUD.moving() end
 
--- How far up the countdown sits from an icon's middle so it clears a count
--- in a bottom corner `countSize` pixels tall, in screen pixels. Down instead
--- for a count in a top corner (`top`).
-function Wd.timerLift(countSize, top)
-    local lift = ceil(countSize / 2) + 1
-    return top and -lift or lift
-end
-
--- Puts icon `f`'s countdown in the middle, or clear of its count when it
--- has one. `top` says the count is in a top corner.
-function Wd.placeTimer(f, hasCount, countSize, top)
-    local y = hasCount and Wd.timerLift(countSize, top) or 0
-    if f.timerY == y and f.timerSize == countSize then return end
-    f.timerY, f.timerSize = y, countSize
+-- Puts icon `f`'s countdown where "Countdown position" says, the same as on
+-- the HUD: across the top edge, or in the middle of the room the other
+-- texts leave, clear of the count in the bottom corner (`countSize` tall
+-- when `hasCount`) and of the LOW RANK plate, which ends `wordBottom` down
+-- from the top. `f.timerY` is how far up from the middle it sits, in screen
+-- pixels.
+function Wd.placeTimer(f, hasCount, countSize, wordBottom)
+    local p = T.pixel(f)
+    local edge = O.get("timerAt") == "top"
+    local y = 0
+    if not edge then
+        local bottom = hasCount and countSize + 2 * p or 0
+        y = floor((bottom - (wordBottom or 0)) / 2 / p + 0.5)
+    end
+    local spot = edge and "TOP" or "CENTER"
+    if f.timerY == y and f.timerSpot == spot then return end
+    f.timerY, f.timerSpot = y, spot
     f.timer:ClearAllPoints()
-    f.timer:SetPoint("CENTER", f, "CENTER", 0, y * T.pixel(f))
+    f.timer:SetPoint("CENTER", f, spot, 0, y * p)
 end
 
 function Wd.new(spec)
@@ -246,15 +249,17 @@ function Wd.new(spec)
         f.count:ClearAllPoints()
         f.count:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2 * p, 2 * p)
         f.count:SetJustifyH("RIGHT")
-        f.timerY = nil
+        f.timerY, f.timerSpot = nil, nil
         f.w, f.h = w, h
         if spec.fit then spec.fit(f) end
     end
 
     -- Paints the count and the countdown of icon `f`: `count` in `color`,
     -- and the time left until `expires` in `tcolor`, when its setting is
-    -- on. The countdown moves up clear of a count.
-    function W.texts(f, count, color, expires, tcolor, now)
+    -- on, and the LOW RANK word when `low`. The countdown moves clear of
+    -- the count and the word, and the word drops under a countdown across
+    -- the top edge.
+    function W.texts(f, count, color, expires, tcolor, now, low)
         f.count:SetText(count or "")
         f.count:SetTextColor(color[1], color[2], color[3], 1)
         local text = ""
@@ -262,7 +267,9 @@ function Wd.new(spec)
         f.timer:SetText(text)
         NS.HUD.keepFresh(f.timer, text ~= "" and expires or nil, now)
         f.timer:SetTextColor(tcolor[1], tcolor[2], tcolor[3], 1)
-        Wd.placeTimer(f, (count or "") ~= "", opt("CountSize"), false)
+        local drop = O.get("timerAt") == "top" and text ~= "" and ceil(opt("TimerSize") / 2) or 0
+        local wordBottom = T.downrank(f, low, O.color("glowColor"), nil, drop, 1.2)
+        Wd.placeTimer(f, (count or "") ~= "", opt("CountSize"), wordBottom)
     end
 
     -- Whether a cell that needs attention glows here.
@@ -274,14 +281,21 @@ function Wd.new(spec)
     -- The icons go in rows of "Icons per row". The first row stays where
     -- the widget is placed, and more rows go below or above it. A row that
     -- isn't full sits left, in the middle or right of that spot.
+    --
+    -- On the screen the spot is always a full row wide (`full`). We keep
+    -- the spot by its middle, so when it was only as wide as the icons, a
+    -- right-aligned row lined up with the party frames moved off their
+    -- right edge as soon as one buff went away (4 icons to 3), because it
+    -- shrank from both sides.
+    --
     -- Returns the size of the whole in screen pixels, and how many rows it
     -- has.
-    local function arrange(view, list)
+    local function arrange(view, list, full)
         local icons = view.icons
         local w, h, gap = opt("Width"), opt("Height"), gap()
         local perRow, align, grow = opt("PerRow"), opt("Align"), opt("Grow")
         local p = T.pixel(view.holder)
-        local cols = max(1, min(#list, perRow))
+        local cols = max(1, full and perRow or min(#list, perRow))
         local rows = max(1, ceil(#list / perRow))
         view.holder:SetSize(max(1, cols * w + (cols - 1) * gap) * p, h * p)
         for i = 1, #list do
@@ -348,7 +362,7 @@ function Wd.new(spec)
         -- Made up in Preview, and while we move it with nothing real.
         if previewing() or moving() and #list == 0 then list = spec.samples() end
         list = steady(shown(list))
-        arrange(screen, list)
+        arrange(screen, list, true)
         local now = GetTime()
         local glows = previewing() and NS.HUD.previewGlows() or NS.HUD.glowsHere()
         for i, c in ipairs(list) do

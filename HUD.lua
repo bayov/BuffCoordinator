@@ -5,8 +5,16 @@
 -- it. A click buffs the next one (Buffer.lua). All our blessings share one
 -- icon, because we put one blessing on each person, whichever it is.
 --
--- An assignment we're a backup for has an icon too, tagged "backup". It
--- only glows once someone has been missing the buff for a while.
+-- An icon is calm while all is fine and loud when we must act. While
+-- everyone has the buff its count is green. The glow, moving lines in the
+-- missing colour, carries "act now".
+-- The countdown sits in the middle of the room the other texts leave, or
+-- across the top edge ("Countdown position"). The LOW RANK word sits on a
+-- dark plate along the top, in the missing colour.
+--
+-- An assignment we're a backup for has an icon too, faded, with a grey
+-- border, and the tooltip says whose it backs up. It only glows, at full
+-- strength, once someone has been missing the buff for a while.
 --
 -- The Next buff button first in the row (the auto-buff button in the code)
 -- walks through every assignment of ours in turn. It wears the icon of the
@@ -14,8 +22,10 @@
 -- it often shows the same spell as an icon beside it, and it looks unlike
 -- the icons to tell the two apart. It has a size of its own (square and
 -- taller than the icons by default), a border instead of the glow (black,
--- blue under the mouse), and a larger count of who's still to buff, red
--- when someone is missing a buff and yellow when only some run out soon.
+-- blue under the mouse), a larger count of who's still to buff, in the
+-- missing colour when someone is missing a buff and the running out one
+-- when only some run out soon, and its key in the top left corner, like an
+-- action button.
 -- The icon of that assignment glows, and one glow is enough. All of that is
 -- on its own part of the HUD tab ("Next buff button"). It's
 -- also how we move the HUD (Shift-drag it, or Shift-click it for move mode
@@ -57,7 +67,10 @@
 --
 -- Preview on the HUD tab of the window previews the HUD with made-up
 -- buffs in every state, out of combat (H.preview). The made-up icons cast
--- nothing. Group buffs (GroupBuffs.lua) shows made-up buffs with it.
+-- nothing, and their tooltips name the state each one shows. Group buffs
+-- (GroupBuffs.lua) shows made-up buffs with it. While Preview or move mode
+-- is on, all three draw above the window (raise), and the window fades
+-- while the mouse is off it (Settings.lua), so the player sees each change.
 --
 -- The icons are secure buttons, and the game doesn't let us add, move or
 -- hide those in combat. So the HUD is laid out out of combat only, and a
@@ -77,7 +90,13 @@ local WHITE = { 1, 1, 1 }
 -- out are the player's own glow colours.
 local UP, IDLE = T.COLOR.up, T.COLOR.idle
 local ICON_ZOOM = 0.25
-local GLOW_LINES, GLOW_LENGTH, GLOW_THICKNESS_PX, GLOW_FREQUENCY = 8, 10, 2, 0.5
+-- The moving lines of the glow: 3 pixels thick, each a quarter of the
+-- icon's shorter side long plus 4 (16 on a 68 by 48 icon).
+local GLOW_LINES, GLOW_THICKNESS_PX, GLOW_FREQUENCY = 8, 3, 0.5
+-- A backup icon's opacity while it has nothing for us to do.
+local BACKUP_ALPHA = 0.6
+-- The size of the Next buff button's key, like an action button's.
+local KEY_SIZE = 10
 local DECIMALS_BELOW = 3
 local LARGE_TEXT = 15
 -- The countdown turns the running-out colour with this long left on a short
@@ -248,13 +267,12 @@ local function newIcon(parent, name, plain)
     f.icon = f:CreateTexture(nil, "ARTWORK")
     f.over = CreateFrame("Frame", nil, f)
     f.over:SetAllPoints(f)
-    -- Above the coloured ring, since the countdown sits across the top edge.
+    -- Above the coloured ring, since the countdown can sit across the top
+    -- edge.
     f.over:SetFrameLevel(f:GetFrameLevel() + 6)
     f.timer = f.over:CreateFontString(nil, "OVERLAY")
     f.timer:SetPoint("CENTER", f, "TOP", 0, 0)
     f.count = f.over:CreateFontString(nil, "OVERLAY")
-    f.tag = f.over:CreateFontString(nil, "OVERLAY")
-    f.tag:Hide()
     f.hl = f:CreateTexture(nil, "HIGHLIGHT")
     f.hl:SetColorTexture(1, 1, 1, 0.12)
     f.flash = f.over:CreateTexture(nil, "OVERLAY")
@@ -300,13 +318,7 @@ local function fit(f, w, h)
     setFont(f.timer, O.get("timerSize"))
     if f.liveTimer then setFont(f.liveTimer, O.get("timerSize")) end
     setFont(f.count, O.get("countSize"))
-    f.timerEdge = nil
-    -- The game wants a font before any text.
-    setFont(f.tag, max(6, O.get("countSize") - 3))
-    f.tag:SetText("backup")
-    f.tag:SetTextColor(0.8, 0.8, 0.8, 1)
-    f.tag:ClearAllPoints()
-    f.tag:SetPoint("TOP", f, "TOP", 0, -2 * p)
+    f.timerSpot = nil
     local corner = O.get("countAnchor")
     local dx = corner:find("LEFT") and 1 or corner:find("RIGHT") and -1 or 0
     local dy = corner:find("TOP") and -1 or 1
@@ -363,8 +375,39 @@ local function fitAuto(btn, w, h)
     local dy = corner:find("TOP") and -1 or 1
     btn.count:ClearAllPoints()
     btn.count:SetPoint(corner, btn, corner, dx * (edge + 2) * p, dy * (edge + 2) * p)
+    -- Its key goes in the top left corner, like an action button's, or the
+    -- top right when the count is in the top left.
+    if not btn.key then btn.key = btn.over:CreateFontString(nil, "OVERLAY") end
+    setFont(btn.key, KEY_SIZE)
+    btn.key:SetTextColor(1, 1, 1, T.A_SUB)
+    local keyAt = corner == "TOPLEFT" and "TOPRIGHT" or "TOPLEFT"
+    btn.key:ClearAllPoints()
+    btn.key:SetPoint(keyAt, btn, keyAt, (keyAt == "TOPLEFT" and 1 or -1) * (edge + 2) * p, -(edge + 2) * p)
+    btn.keyText = nil
     btn.markLook = nil
     mark(btn)
+end
+
+-- The key bound to the Next buff button as the button shows it, short like
+-- an action button's ("S-F"), or "" when there's none.
+local function keyText()
+    local key = boundKey()
+    if not key then return "" end
+    local ok, text = false, nil
+    if _G.GetBindingText then ok, text = pcall(_G.GetBindingText, key, 1) end
+    if not (ok and type(text) == "string" and text ~= "") then text = key end
+    text = text:gsub("SHIFT%-", "S-"):gsub("CTRL%-", "C-"):gsub("ALT%-", "A-")
+    return text
+end
+
+-- Writes the key on the Next buff button `btn`.
+local function paintKey(btn)
+    if not btn.key then return end
+    local text = keyText()
+    if btn.keyText ~= text then
+        btn.key:SetText(text)
+        btn.keyText = text
+    end
 end
 
 -- The mouse goes over the auto-buff button `btn` or leaves it.
@@ -376,29 +419,32 @@ end
 -- Glows icon `f` in the colour of setting `colorKey` ("glowColor" or
 -- "warnColor"), or stops its glow when that's nil. `style` is the glow
 -- style setting's, or "thin" for the 1 pixel ring of an icon that casts on
--- our mouseover in combat. That one stays off when the setting is "none".
+-- our mouseover in combat. "thin" stays off when the setting is "none".
 local function glow(f, colorKey, style)
     local setting = O.get("glowStyle")
     if style == "thin" and setting == "none" then style = nil end
     if style ~= "thin" then style = setting end
     local want = colorKey and style or nil
     local color = colorKey and O.get(colorKey) or nil
-    if f.glowing == want and f.glowHue == color then return end
-    if f.glowing == "pixel" then NS.Glow.stop(f, "hud") end
-    if (f.glowing == "border" or f.glowing == "thin") and f.ring then f.ring:Hide() end
-    f.glowing, f.glowHue = want, color
-    if want == "pixel" then
-        local p = T.pixel(f)
-        local edge = O.get("border") and 1 or 0
-        NS.Glow.start(f, O.color(colorKey), GLOW_LINES, GLOW_FREQUENCY, GLOW_LENGTH,
-                      GLOW_THICKNESS_PX * p, -edge * p, -edge * p, "hud")
-    elseif want == "border" or want == "thin" then
+    local size = (f.w or 0) .. "x" .. (f.h or 0)
+    if f.glowing == want and f.glowHue == color and (want ~= "pixel" or f.glowSize == size) then return end
+    if f.glowing == "pixel" and want ~= "pixel" then NS.Glow.stop(f, "hud") end
+    if f.ring then f.ring:Hide() end
+    f.glowing, f.glowHue, f.glowSize = want, color, size
+    if want == "border" or want == "thin" then
         ringOf(f)
         T.paint(f.ring, O.color(colorKey), 1)
         -- The ring fits its edges again each time it shows (T.border), so
         -- it keeps the width rather than being sized once.
         T.edgeWidth(f.ring, want == "thin" and 1 or 2)
         f.ring:Show()
+    end
+    if want == "pixel" then
+        local p = T.pixel(f)
+        local edge = O.get("border") and 1 or 0
+        local length = floor(math.min(f.w or 48, f.h or 48) / 4) + 4
+        NS.Glow.start(f, O.color(colorKey), GLOW_LINES, GLOW_FREQUENCY, length * p,
+                      GLOW_THICKNESS_PX * p, -edge * p, -edge * p, "hud")
     end
 end
 
@@ -496,7 +542,9 @@ local function duties()
                 t[#t + 1] = bless
             end
             table.insert(bless.list, a)
-        else
+        elseif not (a.buff and a.buff.proc) then
+            -- A buff that comes up on its own (Dark Inspiration) has
+            -- nothing for us to do, so it gets no icon.
             t[#t + 1] = { list = { a }, title = Tr.title(a.buff), b = a.buff, backup = a.backup,
                           fixed = not B.walks(a) and a.buff or nil }
         end
@@ -566,7 +614,7 @@ local function sampleDuties()
     for i, b in ipairs(list) do
         local title = b.family == "blessing" and "Blessings" or Tr.title(b)
         local sample = sampleOf(b, i)
-        -- One of them shows the DOWNRANK word, to show its look.
+        -- One of them shows the LOW RANK word, to show its look.
         if not shown and not b.debuff and not b.aura then
             sample.low, shown = true, true
         end
@@ -575,6 +623,35 @@ local function sampleDuties()
     return t
 end
 H.sampleDuties = sampleDuties
+
+-- What made-up icon `duty` stands for, as tooltip lines in the colour of
+-- its state, so the preview teaches what each look means. "Made up, to show
+-- the look." comes last.
+local function sampleLines(duty)
+    local s, b = duty.sample, duty.b
+    local red, orange = O.color("glowColor"), O.color("warnColor")
+    local lines = {}
+    local function add(text, c) lines[#lines + 1] = { text, c[1], c[2], c[3] } end
+    local n = s.want - s.have
+    if s.state == "red" then
+        if b.debuff then
+            add("Missing on the target. A click casts it.", red)
+        elseif b.aura then
+            add("It's off. A click turns it on.", red)
+        else
+            add(format("%d %s missing it. A click buffs the next.", n, n == 1 and "is" or "are"), red)
+        end
+    elseif s.state == "orange" then
+        add(b.debuff and "Runs out soon." or format("Runs out soon on %d.", n), orange)
+    elseif s.state == "dim" then
+        add("Missing, but out of reach.", IDLE)
+    else
+        add(b.debuff and "Up on the target." or b.aura and "It's up." or "Everyone has it.", UP)
+    end
+    if s.low then add("Low rank on 2. A click gives the higher rank.", orange) end
+    lines[#lines + 1] = "Made up, to show the look."
+    return lines
+end
 
 -- The line under the auto-buff button in the previews.
 local function sampleNext()
@@ -701,21 +778,41 @@ local function dutyKey(duty)
         .. (duty.backup and "\1backup" or "")
 end
 
--- Puts icon `f`'s countdown across its top edge, half on the icon and half
--- above it.
---
--- When the count is in a top corner or on top, the two would overlap there.
--- So the countdown goes across the bottom edge instead.
-local function placeTimer(f, count)
-    local edge = O.get("countAnchor"):find("TOP") and "BOTTOM" or "TOP"
-    if f.timerEdge == edge then return end
-    f.timerEdge = edge
-    f.timer:ClearAllPoints()
-    f.timer:SetPoint("CENTER", f, edge, 0, 0)
-    if f.liveTimer then
-        f.liveTimer:ClearAllPoints()
-        f.liveTimer:SetPoint("CENTER", f, edge, 0, 0)
+-- Where the countdown goes: "middle", or across the top edge with the count
+-- in a top corner or on top taking the bottom edge instead, so the two
+-- don't overlap. Answers the edge ("TOP" or "BOTTOM"), or nil for the
+-- middle.
+local function timerEdge()
+    if O.get("timerAt") ~= "top" then return nil end
+    return O.get("countAnchor"):find("TOP") and "BOTTOM" or "TOP"
+end
+
+-- Puts countdown `fs` of icon `f` where placeTimer worked it out.
+local function anchorTimer(f, fs)
+    fs:ClearAllPoints()
+    fs:SetPoint("CENTER", f, f.timerSpot or "CENTER", 0, f.timerY or 0)
+end
+
+-- Puts icon `f`'s countdown in its place. Across an edge (timerEdge), or
+-- in the middle of the room the other texts leave: under the LOW RANK
+-- plate, which ends `wordBottom` down from the top, and clear of the count.
+-- So up to three texts each have a place of their own on a 48 tall icon.
+local function placeTimer(f, wordBottom)
+    local edge = timerEdge()
+    local y = 0
+    if not edge then
+        local p = T.pixel(f)
+        local anchor = O.get("countAnchor")
+        local count = (f.countText or "") ~= "" and O.get("countSize") + 2 * p or 0
+        local top = max(wordBottom or 0, anchor:find("TOP") and count or 0)
+        local bottom = anchor:find("BOTTOM") and count or 0
+        y = floor((bottom - top) / 2 / p + 0.5) * p
     end
+    local spot = edge or "CENTER"
+    if f.timerSpot == spot and f.timerY == y then return end
+    f.timerSpot, f.timerY = spot, y
+    anchorTimer(f, f.timer)
+    if f.liveTimer then anchorTimer(f, f.liveTimer) end
 end
 
 -- Whether duty `duty` is one of our own totems, `b`, and which slot of the
@@ -744,7 +841,7 @@ local function liveTotem(f, slot, warn)
         f.liveTimer = f.over:CreateFontString(nil, "OVERLAY")
         setFont(f.liveTimer, O.get("timerSize"))
         f.liveTimer:SetTextColor(1, 1, 1, 1)
-        f.liveTimer:SetPoint("CENTER", f, f.timerEdge or "TOP", 0, 0)
+        anchorTimer(f, f.liveTimer)
         f.live = NS.Live.durationText(f.liveTimer)
     end
     if not f.live then return false end
@@ -758,11 +855,12 @@ local function liveTotem(f, slot, warn)
     return f.live.on
 end
 
--- How far down the DOWNRANK word sits so it clears the text on the icon's top
--- edge. That's the countdown across the edge, or a count anchored to the top.
+-- How far down the LOW RANK word sits so it clears the text on the icon's
+-- top edge. That's the countdown across the edge, or a count anchored to the
+-- top.
 local function wordDrop(f)
-    if f.timerEdge == "TOP" then return f.timerText ~= "" and ceil(O.get("timerSize") / 2) or 0 end
-    return f.countText ~= "" and O.get("countSize") or 0
+    if timerEdge() == "TOP" then return f.timerText ~= "" and ceil(O.get("timerSize") / 2) or 0 end
+    return O.get("countAnchor"):find("TOP") and f.countText ~= "" and O.get("countSize") or 0
 end
 
 -- A made-up icon of the previews, in the state its sample says.
@@ -800,8 +898,7 @@ local function paintSample(f, duty, now, glows)
     f.count:SetText(count)
     f.countText = count
     f.count:SetTextColor(countColor[1], countColor[2], countColor[3], 1)
-    placeTimer(f, count)
-    T.downrank(f, s.low, O.color("glowColor"), nil, wordDrop(f), 1.2)
+    placeTimer(f, T.downrank(f, s.low, O.color("glowColor"), nil, wordDrop(f), 1.2))
     glow(f, glows and STATE_GLOW[s.state] or nil)
     f.state = s.state
     return s.state, s.state ~= "fine"
@@ -853,6 +950,8 @@ local function paintIcon(f, duty, now, glows, combat)
         if waits then state, due = "idle", false end
         -- An aura is only ever up or off on us, so it has no count.
         count = s.want > 0 and not b.aura and format("%d/%d", s.have, s.want) or ""
+        -- With nobody read yet "0/40" would say nobody has it.
+        if count ~= "" and s.unknown >= s.want then count = "?" end
         if waits then
             countColor = IDLE
         elseif state == "red" or state == "mouseover" then
@@ -896,9 +995,15 @@ local function paintIcon(f, duty, now, glows, combat)
         f.countText = count
     end
     f.count:SetTextColor(countColor[1], countColor[2], countColor[3], 1)
-    placeTimer(f, count)
-    T.downrank(f, low, O.color("glowColor"), nil, wordDrop(f), 1.2)
+    placeTimer(f, T.downrank(f, low, O.color("glowColor"), nil, wordDrop(f), 1.2))
     glow(f, glows and STATE_GLOW[state] or nil, state == "mouseover" and "thin" or nil)
+    -- A backup is faded while it has nothing for us to do, and comes up in
+    -- full once it lights up.
+    local alpha = duty.backup and not STATE_GLOW[state] and BACKUP_ALPHA or 1
+    if f.alpha ~= alpha then
+        f.alpha = alpha
+        f:SetAlpha(alpha)
+    end
     f.state = state
     -- Anything to red, out of combat: a short sound, now and then. A buff
     -- that runs out goes fine, then orange while it runs out, then red. We
@@ -970,7 +1075,7 @@ local function pullLines()
                 names[#names + 1] = format("and %d more", #d.names - LABEL_NAMES)
                 break
             end
-            names[#names + 1] = NS.classColored(m.name:match("^(%S+)") or m.name, m.class)
+            names[#names + 1] = NS.classColored(R.shortName(m.name), m.class)
         end
         lines[#lines + 1] = format("Refresh %d %s: %s", #d.names, B.short(Tr.title(d.b)),
                                    table.concat(names, ", "))
@@ -1061,6 +1166,7 @@ local function paintAutoSample(btn)
     local c = O.color("nextMissingColor")
     btn.count:SetTextColor(c[1], c[2], c[3], 1)
     btn.icon:SetDesaturated(false)
+    paintKey(btn)
     mark(btn)
     btn.state = "red"
     return "red", true
@@ -1088,14 +1194,16 @@ local function paintAuto(combat)
         auto.count:SetText(text)
         auto.countText = text
     end
-    -- Red while anyone lacks the buff, yellow while the only ones left are
-    -- running out soon.
+    -- The missing colour while anyone lacks the buff, the running out one
+    -- while the only ones left are running out soon. Both follow the glow's
+    -- unless set on the Next buff button's own rows.
     local c = missing > (s.soon or 0) and O.color("nextMissingColor")
               or missing > 0 and O.color("nextWarnColor") or WHITE
     auto.count:SetTextColor(c[1], c[2], c[3], 1)
     auto.countColor = c
     local state = #list == 0 and "idle" or s.state
     auto.icon:SetDesaturated(state ~= "red" and state ~= "orange" and state ~= "mouseover")
+    paintKey(auto)
     mark(auto)
     auto.state, auto.standing = state, s
     return state, #list > 0 and s.due
@@ -1237,7 +1345,7 @@ local function tooltip(f)
     local duty = f.duty
     if not duty then return end
     if duty.sample then
-        T.spellTip(f, nil, duty.title, { "Made up, to show the look." })
+        T.spellTip(f, nil, duty.title, sampleLines(duty))
         return
     end
     hover(true)
@@ -1304,9 +1412,26 @@ local function autoTooltip(f)
     local combat = InCombatLockdown()
     tip:SetOwner(f, "ANCHOR_TOP")
     tip:SetText("Next buff", 1, 1, 1)
+    if previewing then
+        -- The made-up count of paintAutoSample.
+        local red = O.color("nextMissingColor")
+        tip:AddLine("3 players still to buff.", red[1], red[2], red[3])
+        tip:AddLine("Made up, to show the look.", 0.8, 0.8, 0.8)
+        T.tipDone(tip)
+        return
+    end
     local n = not combat and B.next(auto.list or {})
     local s = auto.standing or standing(select(2, autoDuty()), combat, auto)
     local key = boundKey()
+    -- What the big number on the button counts.
+    local due = 0
+    for _, t in ipairs(s.missing) do
+        if t.why ~= "dead" then due = due + 1 end
+    end
+    if due > 0 then
+        tip:AddLine(format(due == 1 and "%d player still to buff." or "%d players still to buff.", due),
+                    0.8, 0.8, 0.8)
+    end
     if combat and auto.mouseover then
         tip:AddLine("Next: " .. auto.mouseover, 1, 1, 1)
     elseif combat and auto.combatFixed then
@@ -1449,6 +1574,24 @@ local function wanted()
     return not NS.mock and when ~= "never" and (when == "always" or R.grouped()) and true or false
 end
 
+-- While Preview or move mode is on, all three draw above the window, which
+-- would cover the HUD where it sits by default, so each change shows as
+-- it's made. The window fades too (Settings.lua). Out of combat only: both
+-- end as combat starts, before the game blocks it.
+local raisedTo
+local function raise()
+    if not hud or InCombatLockdown() then return end
+    local strata = (previewing or moving) and "HIGH" or "MEDIUM"
+    if raisedTo == strata then return end
+    raisedTo = strata
+    hud:SetFrameStrata(strata)
+    for _, w in ipairs({ NS.GroupBuffs, NS.TargetDebuffs }) do
+        local f = w and w.frame()
+        if f then f:SetFrameStrata(strata) end
+    end
+end
+H.strata = function() return raisedTo or "MEDIUM" end
+
 -- =============================================================
 -- Move mode
 -- =============================================================
@@ -1535,6 +1678,7 @@ function H.startMoving()
     if moving then return true end
     addMovers()
     moving = true
+    raise()
     GameTooltip:Hide()
     NS.signal("moving", true)
     H.layout()
@@ -1554,6 +1698,7 @@ end
 local function stopped(combat)
     if not moving then return end
     moving = false
+    raise()
     NS.signal("moving", false)
     if combat or InCombatLockdown() then
         if not InCombatLockdown() and not wanted() then hud:Hide() end
@@ -1596,6 +1741,7 @@ function H.preview(on)
     if on == previewing then return end
     previewing = on
     if on then previewStart = GetTime() end
+    raise()
     NS.signal("preview", on)
     if InCombatLockdown() then
         pendingLayout = true
@@ -1767,6 +1913,7 @@ function H.layout()
         return
     end
     pendingLayout = false
+    raise()
     -- It fades in, but hides at once, because its buttons are secure
     -- (Theme.lua's fades say why).
     if (moving and O.get("showHud") ~= "never") or wanted() then T.appear(hud) else hud:Hide() end
@@ -1790,7 +1937,14 @@ function H.layout()
         arm(f)
         fit(f, w, h)
         f.duty = duty
-        f.tag:SetShown(duty.backup == true)
+        -- A backup's border is grey (paintIcon fades it too).
+        local edge = duty.backup and IDLE or nil
+        f.edge:SetColorTexture(edge and edge[1] or 0, edge and edge[2] or 0, edge and edge[3] or 0, 1)
+        f.backup = duty.backup == true
+        if not f.backup and f.alpha ~= 1 then
+            f.alpha = 1
+            f:SetAlpha(1)
+        end
         f:SetScript("OnEnter", tooltip)
         f:SetScript("OnLeave", leave)
         f:SetScript("PostClick", function() NS.soon("hudPaint", 0.1, H.paint) end)
@@ -1804,7 +1958,7 @@ function H.layout()
         glow(f, nil)
         watch(f, nil)
         f.duty = nil
-        f.tag:Hide()
+        f.backup = nil
         B.setup(f, {}, nil)
         f:Hide()
     end
@@ -1832,7 +1986,7 @@ function H.stage(parent)
     line:SetJustifyH("LEFT")
     local st = { frame = frame, icons = {}, auto = btn, label = line }
     local function enter(f)
-        if f.duty then T.spellTip(f, f.duty.b, f.duty.title, { "Made up, to show the look." }) end
+        if f.duty then T.spellTip(f, f.duty.b, f.duty.title, sampleLines(f.duty)) end
     end
     function st.update()
         local list = sampleDuties()
@@ -2005,6 +2159,8 @@ NS.listen("board", function()
     NS.soon("hudMine", 1, checkMine)
 end)
 NS.listen("pullCheck", onPullCheck)
+-- A key bound or unbound shows on the Next buff button at once.
+NS.on("UPDATE_BINDINGS", function() NS.soon("hudPaint", 0.05, H.paint) end)
 NS.listen("roster", function() NS.soon("hudLayout", 0.2, H.layout) end)
 NS.listen("tracking", function() NS.soon("hudPaint", 0.05, H.paint) end)
 NS.listen("option", function(key)

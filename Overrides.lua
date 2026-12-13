@@ -1,33 +1,37 @@
 -- The Overrides page of the assignments window (Config.lua): every
--- override as a card.
+-- override as a card, under the same section headings as Needs.
 --
 -- An override says what one giver does: Mira gives Fortitude, Thrall puts
 -- down Windfury Totem, Pal Holy covers Kings for whoever needs it. A giver
 -- can be a whole spec too, like Holy paladins, and a player's own override
--- wins over their spec's. A giver who isn't here shows dimmed. Auto
--- gives everyone what they want (Buffs by Spec and Blessing Priority) and
--- works around the overrides.
+-- wins over their spec's. A giver who isn't here has their name dimmed and
+-- "not here" after it, and the card still works. Auto gives everyone what
+-- they want (Buffs by Spec and Blessing Priority) and works around the
+-- overrides.
 --
--- A card is a row of dropdowns, each changed on its own:
---   Blessings  the paladin, the blessing, who it's for (whoever needs it,
---              a class, a spec or a player) and Forced, which gives it to
---              all of them, wanted or not (Du.assigns).
---   The rest   the giver, what they give, and Never, which keeps them off
---              it even in auto (Du.giverCards). Several givers on a job one
+-- A card reads as a sentence of dropdowns, each changed on its own:
+--   Blessings  [the paladin] [the blessing] for [whoever needs it, a class,
+--              a spec or a player] [Who wants it | Everyone], Everyone
+--              giving it to all of them, wanted or not (Du.assigns).
+--   The rest   [the giver] [Gives | Never] [what], Never keeping them off it
+--              even in auto (Du.giverCards). Several givers on a job one
 --              player does go in order, the second when the first can't.
 -- and a cross that puts it back to auto.
 --
--- "Add override" adds an empty card at the end, and so does a player
--- dragged here from the raid pane, with them as its giver. The empty card
--- is only ours until it has a giver and what they do. Then it becomes a
--- real override and goes where its kind goes in the list.
+-- "+ New override", the card after the last, adds an empty card and opens
+-- the menu of who. Picking who opens the menu of what they do. A player
+-- dragged here from the raid pane adds one with them as its giver, and
+-- opens the menu of what they do. The empty card is only ours until it has
+-- a giver and what they do. Then it becomes a real override and goes where
+-- its kind goes in the list.
 --
 -- A card that didn't go as set says why on a line of its own. It's red when
--- it can't be done, or when it leaves someone without a buff auto would
--- have given them, and orange when someone gets a buff they rank lower for
--- it (Du.constraints, from Du.costs). A Fix it button offers the fixes.
--- The cards on Assignments name the override behind what it costs them, and
--- the Overrides tab has a red dot while one goes wrong.
+-- it can't be done ("Not possible: ..."), and orange when it's done but
+-- costs someone a buff, saying the trade it makes ("Puts down Windfury
+-- Totem in place of Windwall: ...", Du.constraints, from Du.costs). A Fix
+-- it button offers the fixes. The cards on Assignments name the override
+-- behind what it costs them, and the Overrides tab has a red dot while one
+-- goes wrong.
 
 local _, NS = ...
 local D, R, Du, T, Tr = NS.Data, NS.Roster, NS.Duties, NS.Theme, NS.Tracking
@@ -44,11 +48,10 @@ local ICON = 20
 -- (PAD) round each one and between them, the cross's square too.
 local ROW_H, PAD, CARD_GAP = 32, 4, 6
 local PART_H = ROW_H - 2 * PAD
--- The box (Forced or Never), before the cross.
-local BOX_W = 70
 -- A card's dropdowns: the giver, then the blessing and who it's for, or
--- what the giver does. The giver's grows a little with the card.
-local GIVER_X, BLESS_W = PAD, ICON + 22
+-- what the giver does. The giver's grows a little with the card, and the
+-- others stop at a width that fits their words.
+local GIVER_X, BLESS_W, TO_W, WHAT_W = PAD, 180, 220, 320
 local CLASSES = D.CLASSES
 local PLACE = { "1st", "2nd", "3rd", "4th", "5th" }
 
@@ -61,6 +64,9 @@ local landed
 
 local function canChange() return NS.Config.canChange() end
 local function redraw() NS.soon("configRefresh", 0.05, NS.Config.refresh) end
+
+-- A card's dropdowns open their menu under them.
+local function dropMenu(owner, build) return T.menu(owner, build, true) end
 
 -- The class of `name`, here or remembered.
 local function classOf(name)
@@ -364,7 +370,7 @@ end
 -- override for the same players gives way to it.
 local function paladinMenu(owner, x)
     if not canChange() then return end
-    T.menu(owner, function(_, root)
+    dropMenu(owner, function(_, root)
         root:CreateTitle("Paladin")
         specRadios(root, "PALADIN", function(pick) return pick == x.paladin end, function(pick)
             if pick == x.paladin then return end
@@ -396,7 +402,7 @@ end
 
 local function blessingMenu(owner, x)
     if not canChange() then return end
-    T.menu(owner, function(_, root)
+    dropMenu(owner, function(_, root)
         root:CreateTitle("Blessing")
         for _, id in ipairs(D.JOB.blessings.options) do
             root:CreateRadio(NS.buffText(D.BY_ID[id]), function() return Du.assignOf(x.paladin, x.target) == id end,
@@ -409,7 +415,7 @@ end
 -- specs or one of its players.
 local function targetMenu(owner, x)
     if not canChange() then return end
-    T.menu(owner, function(_, root)
+    dropMenu(owner, function(_, root)
         root:CreateTitle("For")
         local _, force = Du.assignOf(x.paladin, x.target)
         local function radio(menu, label, t)
@@ -471,7 +477,7 @@ end
 -- Who gives card `x`: the players who can give its buffs, here first.
 local function giverMenu(owner, x)
     if not canChange() or x.kind == "bless" then return end
-    T.menu(owner, function(_, root)
+    dropMenu(owner, function(_, root)
         root:CreateTitle("Giver")
         local classes = classesOf(x.job)
         local present = false
@@ -523,7 +529,7 @@ local function whatMenu(owner, x)
     local kind, a = Du.splitPick(x.giver)
     local class = kind == "name" and classOf(a) or a
     if not class then return end
-    T.menu(owner, function(_, root)
+    dropMenu(owner, function(_, root)
         -- A totem or an aura they're set to put up none of is about the
         -- element or the aura, not one buff of it.
         if x.never and (x.kind == "totem" or x.kind == "choice") then
@@ -572,12 +578,15 @@ end
 -- players.
 local function freshGiverMenu(owner, f)
     if not canChange() then return end
-    T.menu(owner, function(_, root)
+    dropMenu(owner, function(_, root)
         root:CreateTitle("Who")
         for _, class in ipairs(CLASSES) do
             local sub = root:CreateButton(NS.classText(class, NS.classColored(upperFirst(classWord(class)), class)))
+            -- The menu closes, and the card's next dropdown opens.
             local function choose(pick)
                 f.giver = pick
+                f.next = "what"
+                T.closeMenus()
                 redraw()
             end
             specRadios(sub, class, function(pick) return f.giver == pick end, choose)
@@ -609,7 +618,7 @@ local function freshWhatMenu(owner, f)
     local class = kind == "name" and classOf(a) or a
     if not class then return end
     local name = Du.holderOf(f.giver)
-    T.menu(owner, function(_, root)
+    dropMenu(owner, function(_, root)
         root:CreateTitle("Gives")
         local section
         for _, o in ipairs(Du.giverOptions(class)) do
@@ -640,23 +649,40 @@ end
 -- =============================================================
 -- Cards
 -- =============================================================
--- One of a card's dropdowns: a box that lights under the mouse.
+-- One of a card's dropdowns (T.dropButton), with an icon before its words
+-- when it has one. It lights under the mouse, and a giver or a player it's
+-- for who isn't here has their name dimmed and "not here" after it.
 local function newPart(c, what)
-    local b = CreateFrame("Button", nil, c)
-    b:SetHeight(PART_H)
-    b.what = what
-    b.bg = T.fill(b, { 1, 1, 1 }, 0.04)
-    b.bg:SetAllPoints(b)
-    T.border(b, { 1, 1, 1 }, 0.10)
-    b:SetScript("OnEnter", function(self)
+    local d = T.dropButton(c, 100, PART_H)
+    d.what = what
+    d.text, d.icon = d.label, d.itemIcon
+    d.icon:SetSize(ICON - 4, ICON - 4)
+    d.away = T.chip(d)
+    d.away:show("not here", T.COLOR.idle)
+    d.away:SetPoint("RIGHT", d.arrow, "LEFT", -6, 0)
+    d.away:Hide()
+    d:SetScript("OnEnter", function(self)
         if canChange() then self.bg:SetColorTexture(1, 1, 1, 0.10) end
         if c.tip then c.tip(self, self.what) end
     end)
-    b:SetScript("OnLeave", function(self)
-        self.bg:SetColorTexture(1, 1, 1, 0.04)
+    d:SetScript("OnLeave", function(self)
+        local i = T.INPUT
+        self.bg:SetColorTexture(i[1], i[2], i[3], 0.9)
         GameTooltip:Hide()
     end)
-    return b
+    return d
+end
+
+-- Shows icon `tex` at dropdown `d`'s left, or none, and where its words
+-- start and stop. `away` dims the words and says "not here".
+local function dress(d, tex, away)
+    d.icon:SetTexture(tex)
+    d.icon:SetShown(tex ~= nil)
+    d.text:ClearAllPoints()
+    d.text:SetPoint("LEFT", d, "LEFT", tex and ICON + 6 or 8, 0)
+    d.away:SetShown(away and true or false)
+    d.text:SetPoint("RIGHT", away and d.away or d.arrow, "LEFT", -4, 0)
+    d.text:SetAlpha(away and T.A_DIM or 1)
 end
 
 local function place(part, c, x, w)
@@ -665,25 +691,38 @@ local function place(part, c, x, w)
     part:SetWidth(w)
 end
 
--- The small down arrow at a dropdown's right, which says a click opens a
--- list. It shows only while we may change the card (Ov.draw).
-local function arrow(b)
-    b.arrow = T.chevron(b, 9)
-    b.arrow:SetPoint("RIGHT", b, "RIGHT", -6, 0)
-    return b.arrow
-end
-
--- A part with an icon and words after it.
-local function iconPart(c, what)
-    local b = newPart(c, what)
-    b.icon = T.icon(b, nil, ICON - 2)
-    b.icon:SetPoint("LEFT", b, "LEFT", 3, 0)
-    b.text = T.text(b, T.SIZE.body, false, T.A_TEXT)
-    b.text:SetPoint("LEFT", b, "LEFT", ICON + 6, 0)
-    b.text:SetPoint("RIGHT", b, "RIGHT", -20, 0)
-    b.text:SetWordWrap(false)
-    arrow(b)
-    return b
+-- Two segments side by side that read as one switch: Gives or Never, and
+-- for a blessing Who wants it or Everyone.
+local function newModes(c)
+    local m = CreateFrame("Frame", nil, c)
+    m:SetHeight(PART_H)
+    m.segs = {}
+    for i = 1, 2 do
+        local seg = T.segment(m, "", 40, PART_H)
+        seg:SetScript("OnEnter", function(self) if self.tipFn then self.tipFn(self) end end)
+        seg:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        m.segs[i] = seg
+    end
+    -- Sets the two words, which one is picked, and what a click on each
+    -- does. Answers the whole width.
+    function m:set(a, b, second, enabled, pick)
+        local x = 0
+        for i, word in ipairs({ a, b }) do
+            local seg = self.segs[i]
+            seg.label:SetText(word)
+            seg:SetWidth(floor((seg.label:GetStringWidth() or 30) + 20))
+            seg:show((i == 2) == second, enabled)
+            seg:SetScript("OnClick", function()
+                if enabled and (i == 2) ~= second then pick(i == 2) end
+            end)
+            seg:ClearAllPoints()
+            seg:SetPoint("LEFT", self, "LEFT", x, 0)
+            x = x + seg:GetWidth() - T.pixel(seg)
+        end
+        self:SetWidth(x)
+        return x
+    end
+    return m
 end
 
 local function newCard(parent)
@@ -700,33 +739,16 @@ local function newCard(parent)
     c.stripe:SetPoint("BOTTOMLEFT", c, "BOTTOMLEFT", 0, 0)
     c.stripe:Hide()
     NS.Config.kit.makeFlash(c)
-    c.giver = iconPart(c, "giver")
+    c.giver = newPart(c, "giver")
     c.bless = newPart(c, "blessing")
-    c.bless.icon = T.icon(c.bless, nil, ICON)
-    c.bless.icon:SetPoint("LEFT", c.bless, "LEFT", 2, 0)
-    arrow(c.bless)
+    c.forWord = T.text(c, T.SIZE.body, false, T.A_DIM)
+    c.forWord:SetText("for")
     c.to = newPart(c, "target")
-    c.to.text = T.text(c.to, T.SIZE.body, false, T.A_TEXT)
-    c.to.text:SetPoint("LEFT", c.to, "LEFT", 6, 0)
-    c.to.text:SetPoint("RIGHT", c.to, "RIGHT", -20, 0)
-    arrow(c.to)
-    c.to.text:SetWordWrap(false)
-    c.what = iconPart(c, "what")
+    c.what = newPart(c, "what")
+    c.modes = newModes(c)
     c.remove = T.close(c, nil)
     c.remove:SetSize(PART_H, PART_H)
     c.remove:SetPoint("TOPRIGHT", c, "TOPRIGHT", -PAD, -PAD)
-    c.tick = newPart(c, "tick")
-    c.tick.box = CreateFrame("Frame", nil, c.tick)
-    c.tick.box:SetSize(12, 12)
-    c.tick.box:SetPoint("LEFT", c.tick, "LEFT", 6, 0)
-    c.tick.box.bg = T.fill(c.tick.box, { 0, 0, 0 }, 0.45)
-    c.tick.box.bg:SetAllPoints(c.tick.box)
-    T.border(c.tick.box, { 1, 1, 1 }, 0.35)
-    c.tick.box.on = T.fill(c.tick.box, T.ACCENT, 1, "ARTWORK")
-    c.tick.box.on:SetPoint("TOPLEFT", c.tick.box, "TOPLEFT", 3, -3)
-    c.tick.box.on:SetPoint("BOTTOMRIGHT", c.tick.box, "BOTTOMRIGHT", -3, 3)
-    c.tick.text = T.text(c.tick, T.SIZE.body, false, T.A_TEXT)
-    c.tick.text:SetPoint("LEFT", c.tick.box, "RIGHT", 6, 0)
     -- Why it didn't go as set, under the dropdowns, and the fixes.
     c.why = T.text(c, T.SIZE.body, false, 1)
     c.why:SetPoint("TOPLEFT", c, "TOPLEFT", GIVER_X + 4, -(ROW_H - 2))
@@ -737,21 +759,37 @@ local function newCard(parent)
     return c
 end
 
--- Lays card `c` out `w` wide: a blessing override has the blessing and who
--- it's for where the rest have what the giver does.
+-- Lays card `c` out `w` wide, as a sentence: "Garrick [Gives | Never]
+-- Curse of the Elements", or "Elowen [Blessing of Kings] for [Warriors]
+-- [Who wants it | Everyone]". The dropdowns keep to a size that fits their
+-- words, so a wide window doesn't stretch empty boxes across.
 local function layout(c, w)
     local edit = canChange()
     for _, part in ipairs({ c.giver, c.bless, c.to, c.what }) do part.arrow:SetShown(edit) end
-    local giverW = max(140, min(220, floor(w * 0.25)))
-    local blessX = GIVER_X + giverW + PAD
-    local toX = blessX + BLESS_W + PAD
-    local boxX = w - PAD - PART_H - PAD - BOX_W
     c:SetWidth(w)
+    local right = w - PAD - PART_H - PAD
+    local giverW = max(140, min(220, floor(w * 0.22)))
     place(c.giver, c, GIVER_X, giverW)
-    place(c.bless, c, blessX, BLESS_W)
-    place(c.to, c, toX, boxX - PAD - toX)
-    place(c.what, c, blessX, boxX - PAD - blessX)
-    place(c.tick, c, boxX, BOX_W)
+    local x = GIVER_X + giverW + PAD
+    if c.bless:IsShown() then
+        place(c.bless, c, x, BLESS_W)
+        x = x + BLESS_W + 6
+        c.forWord:ClearAllPoints()
+        c.forWord:SetPoint("LEFT", c, "TOPLEFT", x, -ROW_H / 2)
+        x = x + floor((c.forWord:GetStringWidth() or 16) + 6)
+        local toW = max(100, min(TO_W, right - x - PAD - c.modes:GetWidth()))
+        place(c.to, c, x, toW)
+        x = x + toW + PAD
+        c.modes:ClearAllPoints()
+        c.modes:SetPoint("TOPLEFT", c, "TOPLEFT", x, -PAD)
+    else
+        if c.modes:IsShown() then
+            c.modes:ClearAllPoints()
+            c.modes:SetPoint("TOPLEFT", c, "TOPLEFT", x, -PAD)
+            x = x + c.modes:GetWidth() + PAD
+        end
+        place(c.what, c, x, max(120, min(WHAT_W, right - x)))
+    end
 end
 
 -- The fixes worth a button: "Back to auto" alone is what the cross does.
@@ -764,7 +802,9 @@ local function fixesOf(st)
 end
 
 -- The colour of an override's stripe and tooltip lines, by its status.
-local LEVEL = { blocked = "bad", costly = "bad", low = "low", idle = "idle", next = "idle" }
+-- Red only for one that can't be done. One that's done but costs someone a
+-- buff is orange, since it's a trade-off the leader may well take.
+local LEVEL = { blocked = "bad", costly = "low", low = "low", idle = "idle", next = "idle" }
 
 -- Shows the stripe at `c`'s left in its status's colour, or none while it
 -- goes as set. What the draft changed is in its tooltip, not on the card.
@@ -788,57 +828,58 @@ local function statusLines(lines, st, changed, level)
 end
 
 local TIP_CLICK = { giver = "change the giver", blessing = "change the blessing", target = "change who it's for",
-                    what = "change what they do", tick = "turn it on or off" }
+                    what = "change what they do" }
 
 -- A paladin's blessing override: { paladin, target, buff, force }.
 local function paintAssign(c, x, st)
     local name = x.paladin
     local pick = Du.pickOf(name)
     local whole = Du.isSpecKey(name)
-    local m = not whole and R.byName(name)
     local tree = whole and tonumber(name:match("(%d)$")) or (not whole and R.known(name) or {}).spec
     local spec = tree and D.SPECS.PALADIN[tree]
     local who = whole and upperFirst(Du.pickWords(pick, false)) or name
+    local b = D.BY_ID[x.buff]
     c.x, c.new = x, nil
     c.key = Du.itemKey("assign", name, x.target)
     c.bless:Show()
+    c.forWord:Show()
     c.to:Show()
     c.what:Hide()
-    c.tick:Show()
-    c.giver.icon:SetTexture(spec and spec.icon or T.classIcon("PALADIN"))
-    c.giver.text:SetText(whole and NS.classColored(who, "PALADIN") or colored(name))
-    c.bless.icon:SetTexture(Tr.icon(D.BY_ID[x.buff]))
-    c.to.text:SetText(targetLabel(x.target, x.force))
-    c.tick.text:SetText("Forced")
-    c.tick.box.on:SetShown(x.force)
-    c.tick.text:SetAlpha(x.force and 1 or T.A_DIM)
+    c.modes:Show()
+    c:SetAlpha(1)
     local away = giverAway(pick)
-    c:SetAlpha(away and 0.55 or 1)
-    -- A player it's for who isn't here dims too.
+    c.giver.text:SetText(whole and NS.classColored(who, "PALADIN") or colored(name))
+    dress(c.giver, spec and spec.icon or T.classIcon("PALADIN"), away)
+    c.bless.text:SetText(b and Tr.title(b) or "")
+    dress(c.bless, b and Tr.icon(b) or nil)
+    -- A player it's for who isn't here is dimmed and says so too.
     local target = x.target:match("^name:(.+)$")
-    local targetAway = not away and target ~= nil and R.byName(target) == nil
-    c.to:SetAlpha(targetAway and 0.55 or 1)
+    local targetAway = target ~= nil and R.byName(target) == nil
+    c.to.text:SetText(targetLabel(x.target, x.force))
+    dress(c.to, nil, targetAway)
     local changed = NS.Config.changedWhere(function(it)
         return it.kind == "assign" and it.a == name and it.b == x.target
     end)
     local level = edge(c, st)
     c.changed = changed
     local edit = canChange()
+    c.modes:set("Who wants it", "Everyone", x.force and true or false, edit, function(force)
+        Du.setAssignForce(name, x.target, force)
+    end)
+    c.modes.segs[1].tipFn = function(self)
+        T.tip(self, "Who wants it", { "Only those it's for who want it on the Needs page get it." })
+    end
+    c.modes.segs[2].tipFn = function(self)
+        T.tip(self, "Everyone", { "Everyone it's for gets it, wanted or not." })
+    end
     c.remove:SetShown(edit)
     c.remove:SetScript("OnClick", function() Du.setAssign(name, x.target, nil) end)
     c.giver:SetScript("OnClick", function(self) paladinMenu(self, x) end)
     c.bless:SetScript("OnClick", function(self) blessingMenu(self, x) end)
     c.to:SetScript("OnClick", function(self) targetMenu(self, x) end)
-    c.tick:SetScript("OnClick", function()
-        if edit then Du.setAssignForce(name, x.target, not x.force) end
-    end)
     c.tip = function(owner, what)
         local lines = { { format("%s %s.", who, Du.assignWords(x.buff, x.target, x.force, whole)), 1, 1, 1 } }
-        if what == "tick" then
-            lines = { x.force and { "On: everyone it's for gets it, wanted or not.", 1, 1, 1 }
-                      or { "Off: only those who need it get it.", 1, 1, 1 },
-                      "Who needs it is on the Needs page." }
-        elseif not x.force then
+        if not x.force then
             lines[#lines + 1] = "Only those who want it on the Needs page. Auto chooses for the rest."
         else
             lines[#lines + 1] = "Wanted or not. Auto chooses for everyone else."
@@ -851,10 +892,10 @@ local function paintAssign(c, x, st)
         end
         statusLines(lines, st, changed, level)
         local hints = NS.Config.hints(lines, { { "Click", TIP_CLICK[what] } })
-        local title = what == "giver" and (whole and NS.classColored(who, "PALADIN") or NS.who(name)) or what == "blessing" and NS.buffText(D.BY_ID[x.buff])
-                      or what == "tick" and "Forced" or "For " .. targetLabel(x.target, x.force)
+        local title = what == "giver" and (whole and NS.classColored(who, "PALADIN") or NS.who(name))
+                      or what == "blessing" and NS.buffText(b) or "For " .. targetLabel(x.target, x.force)
         if what == "blessing" then
-            T.spellTip(owner, D.BY_ID[x.buff], title, lines, hints)
+            T.spellTip(owner, b, title, lines, hints)
         else
             T.tip(owner, title, lines, hints)
         end
@@ -883,8 +924,8 @@ local function giverStatus(x, byKey)
     return { status = "next", reason = "Takes over when the ones before can't." }
 end
 
--- What a giver card does, in words for the card: "Power Word:
--- Fortitude", "Windfury Totem", "No air totem", "Never Fortitude".
+-- What a giver card does, in words for the card after Gives or Never:
+-- "Power Word: Fortitude", "Windfury Totem", "Air totem".
 local function whatText(x)
     local b = x.buff and D.BY_ID[x.buff]
     local job = D.JOB[x.job]
@@ -892,9 +933,9 @@ local function whatText(x)
         local words = format("%s for %s", b and Tr.title(b) or "Nothing", classWord(x.class))
         return upperFirst(words)
     end
+    -- After Never: "Never | Air totem", "Never | Paladin aura".
     if x.never then
-        if x.kind == "totem" then return format("No %s totem", x.element) end
-        if x.kind == "choice" then return "No " .. Du.title(job):lower() end
+        if x.kind == "totem" then return format("%s totem", upperFirst(x.element)) end
         return Du.title(job)
     end
     local text = b and Tr.title(b) or Du.title(job)
@@ -929,59 +970,54 @@ end
 local function paintGiver(c, x, st)
     c.x, c.new, c.key = x, nil, x.key
     c.bless:Hide()
+    c.forWord:Hide()
     c.to:Hide()
     c.what:Show()
+    c:SetAlpha(1)
     local legacy = x.kind == "bless"
-    c.tick:SetShown(not legacy)
+    c.modes:SetShown(not legacy)
     local kind, a, b = Du.splitPick(x.giver)
-    local m = kind == "name" and R.byName(a)
+    local away = giverAway(x.giver)
     local who = kind == "name" and R.known(a) or nil
     local spec = who and who.class and who.spec and D.SPECS[who.class] and D.SPECS[who.class][who.spec]
     if kind == "name" then
-        c.giver.icon:SetTexture(spec and spec.icon or (who and who.class and T.classIcon(who.class)))
         c.giver.text:SetText(colored(a))
+        dress(c.giver, spec and spec.icon or (who and who.class and T.classIcon(who.class)) or nil, away)
     else
         local s = kind == "spec" and D.SPECS[a] and D.SPECS[a][tonumber(b)]
-        c.giver.icon:SetTexture(s and s.icon or T.classIcon(a))
         c.giver.text:SetText(NS.classColored(upperFirst(Du.pickWords(x.giver, true)), a))
+        dress(c.giver, s and s.icon or T.classIcon(a), away)
     end
     local buff = x.buff and D.BY_ID[x.buff]
-    c.what.icon:SetTexture(buff and Tr.icon(buff) or nil)
-    c.what.icon:SetDesaturated(x.never and true or false)
     c.what.text:SetText(whatText(x))
-    c.what.text:SetAlpha(x.never and T.A_DIM or 1)
-    c.tick.text:SetText("Never")
-    c.tick.box.on:SetShown(x.never and true or false)
-    c.tick.text:SetAlpha(x.never and 1 or T.A_DIM)
-    local away = giverAway(x.giver)
-    c:SetAlpha(away and 0.55 or 1)
+    dress(c.what, buff and Tr.icon(buff) or nil)
+    c.what.icon:SetDesaturated(x.never and true or false)
     local changed = NS.Config.changedWhere(function(it) return it.key == x.key end)
     local level = edge(c, st)
     c.changed = changed
     local edit = canChange()
+    if not legacy then
+        c.modes:set("Gives", "Never", x.never and true or false, edit, function(never)
+            Du.setGiverNever(x, never)
+        end)
+        c.modes.segs[1].tipFn = function(self) T.tip(self, "Gives", { "They give it." }) end
+        c.modes.segs[2].tipFn = function(self) T.tip(self, "Never", { "They never do it, even in auto." }) end
+    end
     c.remove:SetShown(edit)
     c.remove:SetScript("OnClick", function() Du.removeGiver(x) end)
     c.giver:SetScript("OnClick", function(self) giverMenu(self, x) end)
     c.what:SetScript("OnClick", function(self) whatMenu(self, x) end)
-    c.tick:SetScript("OnClick", function()
-        if edit then Du.setGiverNever(x, not x.never) end
-    end)
     c.tip = function(owner, what)
         local lines = { { giverSentence(x), 1, 1, 1 } }
-        if what == "tick" then
-            lines = { x.never and { "On: they never do it, even in auto.", 1, 1, 1 }
-                      or { "Off: they give it.", 1, 1, 1 } }
-        elseif legacy then
-            lines[#lines + 1] = "An old kind of override. Remove it and add a new one."
-        end
+        if legacy then lines[#lines + 1] = "An old kind of override. Remove it and add a new one." end
         if away then
             lines[#lines + 1] = T.line(kind == "spec" and format("No %s here.", Du.pickWords(x.giver, false))
                                        or a .. " isn't here.", "idle")
         end
         statusLines(lines, st, changed, level)
         local hints
-        if not (legacy and what ~= "tick") then hints = NS.Config.hints(lines, { { "Click", TIP_CLICK[what] } }) end
-        local title = what == "giver" and giverLabel(x.giver) or what == "tick" and "Never"
+        if not legacy then hints = NS.Config.hints(lines, { { "Click", TIP_CLICK[what] } }) end
+        local title = what == "giver" and giverLabel(x.giver)
                       or (buff and NS.buffText(buff, whatText(x)) or whatText(x))
         if what == "what" and buff then
             T.spellTip(owner, buff, title, lines, hints)
@@ -991,14 +1027,52 @@ local function paintGiver(c, x, st)
     end
 end
 
+-- What override `x` puts up and what it takes the place of, from the buffs
+-- it costs (`ids`): "Puts down Windfury Totem in place of Windwall". Nil
+-- when it costs the very buff it's about, like a Never.
+local function tradeOf(item, ids)
+    local x = item.assign or item.giver
+    local b = x and x.buff and D.BY_ID[x.buff]
+    if not (b and ids) or (item.giver and x.never) then return nil end
+    local lost
+    for id in pairs(ids) do
+        local l = D.BY_ID[id]
+        if l and id ~= b.id then
+            -- One of the same element, aura or family is what it replaced.
+            local same = (b.element and l.element == b.element) or (b.family and l.family == b.family)
+                         or l.job == b.job
+            if not lost or same and not lost.same then lost = { b = l, same = same } end
+        end
+    end
+    if not lost then return nil end
+    local verb = item.giver and x.kind == "totem" and "Puts down" or item.giver and x.kind == "choice" and "Puts up"
+                 or "Gives"
+    return format("%s %s in place of %s", verb, Tr.title(b), Tr.title(lost.b))
+end
 
--- Puts why card `c` didn't go as set (status `st`) under its dropdowns, in
--- its colour, with a Fix it button when there are fixes. Returns the
--- card's height.
-local function explain(c, st, w)
-    local level = st and LEVEL[st.status]
+-- Puts why card `c` of `item` didn't go as set (status `st`) under its
+-- dropdowns, in its colour, with a Fix it button when there are fixes.
+-- Returns the card's height.
+-- Why override `item` didn't go as set (status `st`), in words for its card.
+-- One that can't be done starts with the verdict, and one that costs
+-- someone a buff with the trade it makes.
+local function reasonOf(st, item)
     local text = st and st.status ~= "applied" and st.reason or nil
-    if text and st.note then text = text .. " " .. st.note end
+    if not text then return nil end
+    if st.status == "blocked" then
+        text = "Not possible: " .. text
+    elseif (st.status == "costly" or st.status == "low") and item and st.key then
+        local cost = Du.costs().byKey[st.key]
+        local trade = tradeOf(item, cost and cost.ids)
+        if trade then text = trade .. ": " .. text end
+    end
+    if st.note then text = text .. " " .. st.note end
+    return text
+end
+
+local function explain(c, st, w, item)
+    local level = st and LEVEL[st.status]
+    local text = reasonOf(st, item)
     local fixes = fixesOf(st)
     local edit = canChange() and #fixes > 0
     c.fix:SetShown(edit)
@@ -1024,28 +1098,29 @@ local function explain(c, st, w)
     return h
 end
 
--- A card being filled in: who it's for, then what they do.
+-- A card being filled in: who it's for, then what they do. The icon shows
+-- once there's a giver.
 local function paintFresh(c, f)
     c.x, c.new, c.key = nil, f, f
     c.bless:Hide()
+    c.forWord:Hide()
     c.to:Hide()
     c.what:Show()
-    c.tick:Hide()
+    c.modes:Hide()
     c:SetAlpha(1)
     local kind, a, b = Du.splitPick(f.giver)
     if kind == "spec" then
         local s = D.SPECS[a] and D.SPECS[a][tonumber(b)]
-        c.giver.icon:SetTexture(s and s.icon or T.classIcon(a))
         c.giver.text:SetText(NS.classColored(upperFirst(Du.pickWords(f.giver, false)), a))
+        dress(c.giver, s and s.icon or T.classIcon(a))
     else
         local class = a and classOf(a)
-        c.giver.icon:SetTexture(class and T.classIcon(class) or nil)
         c.giver.text:SetText(a and colored(a) or T.hex(T.ACCENT) .. "Choose who|r")
+        dress(c.giver, class and T.classIcon(class) or nil)
     end
-    c.what.icon:SetTexture(nil)
-    c.what.icon:SetDesaturated(false)
     c.what.text:SetText(f.giver and T.hex(T.ACCENT) .. "Choose what they do|r" or T.DIM .. "What they do|r")
-    c.what.text:SetAlpha(1)
+    dress(c.what, nil)
+    c.what.icon:SetDesaturated(false)
     edge(c, nil)
     c.changed = false
     c.remove:SetShown(canChange())
@@ -1053,11 +1128,11 @@ local function paintFresh(c, f)
         for i, x in ipairs(fresh) do
             if x == f then table.remove(fresh, i) end
         end
+        T.closeMenus()
         redraw()
     end)
     c.giver:SetScript("OnClick", function(self) freshGiverMenu(self, f) end)
     c.what:SetScript("OnClick", function(self) freshWhatMenu(self, f) end)
-    c.tick:SetScript("OnClick", nil)
     c.tip = function(owner, what)
         local lines = { "A new override. Choose a player or a spec, then what they do." }
         local hints
@@ -1070,12 +1145,76 @@ local function paintFresh(c, f)
     end
 end
 
--- Every override, the paladins' first, then the rest in the page's order:
--- { assign = x } or { giver = x }.
+-- "+ New override", the card after the last, which adds one and opens its
+-- giver's menu.
+local function newAddCard(parent)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(ROW_H)
+    b.bg = T.fill(b, { 1, 1, 1 }, 0.03)
+    b.bg:SetAllPoints(b)
+    T.border(b, { 1, 1, 1 }, 0.08)
+    b.text = T.text(b, T.SIZE.label, true, T.A_SUB)
+    b.text:SetPoint("LEFT", b, "LEFT", GIVER_X + 8, 0)
+    b.text:SetText("+ New override")
+    b.addOverride = true
+    b:SetScript("OnEnter", function(self)
+        self.bg:SetColorTexture(1, 1, 1, 0.07)
+        self.text:SetTextColor(1, 1, 1, 1)
+        T.tip(self, "New override", { "Choose a player and what they do. Auto works around it.",
+                                      "Or drag a player here from the raid." }, { { "Click", "choose who" } })
+    end)
+    b:SetScript("OnLeave", function(self)
+        self.bg:SetColorTexture(1, 1, 1, 0.03)
+        self.text:SetTextColor(1, 1, 1, T.A_SUB)
+        GameTooltip:Hide()
+    end)
+    b:SetScript("OnClick", function() Ov.add(nil, true) end)
+    return b
+end
+
+-- The page's sections in order, Blessings first, and the rank of each job,
+-- for the cards' order.
+local function orders()
+    local sections, jobs = { Blessings = 1 }, {}
+    local n = 1
+    for _, sec in ipairs(D.SECTIONS) do
+        local h = NS.Config.headingOf(sec)
+        if not sections[h] then
+            n = n + 1
+            sections[h] = n
+        end
+    end
+    for i, job in ipairs(D.JOBS) do jobs[job.id] = i end
+    return sections, jobs
+end
+
+-- The section heading override `item` goes under.
+local function sectionOf(item)
+    local x = item.assign or item.giver
+    local job = D.JOB[item.assign and "blessings" or x.job]
+    if item.assign or job.kind == "blessing" then return "Blessings" end
+    return NS.Config.headingOf(job.section)
+end
+
+-- Every override, by section in the page's order, then by job, then as
+-- they come (a job's givers in their order): { assign = x } or
+-- { giver = x }, each with its `section`.
 local function items()
     local t = {}
     for _, x in ipairs(Du.assigns()) do t[#t + 1] = { assign = x } end
     for _, x in ipairs(Du.giverCards()) do t[#t + 1] = { giver = x } end
+    local sections, jobs = orders()
+    for i, it in ipairs(t) do
+        it.section, it.i = sectionOf(it), i
+        local x = it.assign or it.giver
+        it.sr = sections[it.section] or 99
+        it.jr = jobs[it.assign and "blessings" or x.job] or 999
+    end
+    table.sort(t, function(a, b)
+        if a.sr ~= b.sr then return a.sr < b.sr end
+        if a.jr ~= b.jr then return a.jr < b.jr end
+        return a.i < b.i
+    end)
     return t
 end
 
@@ -1098,9 +1237,14 @@ function Ov.draw(page, y, anchor)
     local list = items()
     local edit = canChange()
     local flashed
+    local section
     for _, item in ipairs(list) do
+        -- A heading over each section's first card, as on Needs.
+        if item.section ~= section then
+            section = item.section
+            y = K.heading(page, section, y)
+        end
         local c = K.pool(page, "override", newCard)
-        layout(c, w)
         local st
         if item.assign then
             local x = item.assign
@@ -1110,7 +1254,8 @@ function Ov.draw(page, y, anchor)
             st = giverStatus(item.giver, status)
             paintGiver(c, item.giver, st)
         end
-        local h = explain(c, st, w)
+        layout(c, w)
+        local h = explain(c, st, w, item)
         c:ClearAllPoints()
         c:SetPoint("TOPLEFT", page.body, "TOPLEFT", 0, -y)
         if not flashed and isLanded(item) then
@@ -1132,17 +1277,36 @@ function Ov.draw(page, y, anchor)
         y = y + h + CARD_GAP
     end
     if flashed then landed = nil end
+    if edit and #fresh > 0 and #list > 0 then y = K.heading(page, "New", y) end
     for _, f in ipairs(edit and fresh or {}) do
         local c = K.pool(page, "override", newCard)
-        layout(c, w)
         paintFresh(c, f)
+        layout(c, w)
         explain(c, nil, w)
         c:ClearAllPoints()
         c:SetPoint("TOPLEFT", page.body, "TOPLEFT", 0, -y)
         y = y + ROW_H + CARD_GAP
+        -- A card just added opens its giver's menu, and one with its giver
+        -- just picked the menu of what they do.
+        -- Any menu still open goes first, so this one doesn't take the
+        -- click for a second one on its dropdown and close.
+        if f.next == "who" or f.next == "what" and f.giver then
+            local which = f.next
+            f.next = nil
+            T.closeMenus()
+            if which == "who" then freshGiverMenu(c.giver, f) else freshWhatMenu(c.what, f) end
+        end
+    end
+    -- "+ New override" ends the list, and is the page when it's empty.
+    if edit then
+        local add = K.pool(page, "addOverride", newAddCard)
+        add:ClearAllPoints()
+        add:SetPoint("TOPLEFT", page.body, "TOPLEFT", 0, -y)
+        add:SetWidth(w)
+        y = y + ROW_H + CARD_GAP
     end
     if #list == 0 and not (edit and #fresh > 0) then
-        y = K.note(page, "None. Auto chooses who gives what.", y) + 4
+        y = K.note(page, "No overrides. Auto chooses who gives what.", y) + 4
     end
     if anchor then
         anchor.onDrop = function(m) Ov.add(m.name) end
@@ -1159,9 +1323,13 @@ function Ov.draw(page, y, anchor)
 end
 
 -- Adds an empty card to fill in, with player `name` as its giver when given.
-function Ov.add(name)
+-- With a giver, the menu of what they do opens once the card shows, and
+-- with `open` and no giver, the menu of who.
+function Ov.add(name, open)
     if not canChange() then return end
-    fresh[#fresh + 1] = { giver = name and "name:" .. name or nil }
+    local f = { giver = name and "name:" .. name or nil }
+    f.next = name and "what" or open and "who" or nil
+    fresh[#fresh + 1] = f
     redraw()
 end
 

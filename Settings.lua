@@ -28,6 +28,10 @@
 -- screen so each change shows there as it's made (HUD.lua's preview), Move,
 -- which puts a box around each of the three (HUD.lua's move mode), and its
 -- own Reset all. Reset all asks first.
+--
+-- The window sits where the HUD is by default. So while Preview in game or
+-- Move is on, the three draw above it (HUD.lua's raise) and the window
+-- fades while the mouse is off it, so the player sees what they change.
 
 local _, NS = ...
 local O, T, C = NS.Options, NS.Theme, NS.Config
@@ -364,6 +368,34 @@ local function hudButtons(sec)
     b.preview:setAccent(true)
     b.move:SetText(moving and "Stop Move" or "Move")
 end
+
+-- While Preview in game or Move is on, the window fades to WINDOW_FADED
+-- while the mouse is off it, and comes back when the mouse is on it.
+local WINDOW_FADED = 0.4
+local FADE_S = 0.2
+local fader
+
+local function watchFade()
+    local win = _G.BuffCoordinatorConfig
+    if not win then return end
+    local HUD = NS.HUD
+    fader = fader or CreateFrame("Frame")
+    if not (HUD.previewing() or HUD.moving()) then
+        fader:SetScript("OnUpdate", nil)
+        T.setAlpha(win, 1, FADE_S)
+        return
+    end
+    local wait = 0
+    fader:SetScript("OnUpdate", function(_, elapsed)
+        wait = wait - elapsed
+        if wait > 0 then return end
+        wait = 0.1
+        if not win:IsShown() then return end
+        T.setAlpha(win, win:IsMouseOver() and 1 or WINDOW_FADED, FADE_S)
+    end)
+end
+NS.listen("preview", watchFade)
+NS.listen("moving", watchFade)
 
 -- The buttons at the right of the window's tab strip.
 local function buttons(page, tab)

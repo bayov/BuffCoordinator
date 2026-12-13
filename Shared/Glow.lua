@@ -287,6 +287,13 @@ function Glow.start(frame, color, lines, frequency, length, thickness,
     fit(holder)
 end
 
+-- The frame that holds `frame`'s glow under `key`, once it has one. A caller
+-- whose frame has children over its picture raises it above them.
+function Glow.holder(frame, key)
+    local g = frame and frame[FIELD .. (key or "")]
+    return g and g.holder
+end
+
 function Glow.stop(frame, key)
     local g = frame and frame[FIELD .. (key or "")]
     if not g then return end

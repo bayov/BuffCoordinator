@@ -167,6 +167,17 @@ function G.mark(m, mark, on)
     return call("clear the " .. mark:lower(), api("ClearPartyAssignment"), mark, m.unit)
 end
 
+-- The secure button attributes that set or clear `mark` on `m` with a click,
+-- for a menu item (T.openMenu's `secure`), or nil in the demo.
+--
+-- The game only lets its own code call SetPartyAssignment. Called from
+-- G.mark on a menu click, it was blocked with ADDON_ACTION_FORBIDDEN, so the
+-- click goes through the game's "maintank" and "mainassist" button actions.
+function G.markClick(m, mark)
+    if NS.mock or not m.unit then return nil end
+    return { type = mark:lower(), action = "toggle", unit = m.unit }
+end
+
 -- Sets `m`'s raid role: "TANK", "HEALER", "DAMAGER", or nil for none.
 function G.role(m, role)
     if not G.canRole(m) then return false end

@@ -10,11 +10,11 @@
 -- A player gets their whole list when their assignments change, 20 seconds
 -- after the last change, and out of combat. While a raid forms the board
 -- changes with every join, so a shorter wait would whisper a list that's
--- already old. The Assignments page has a button for it. On a ready check a
--- giver only hears what's missing: "[BC] Fortitude missing on: Grom, Jaina
--- (party 3), Thrall, Uther". A leader or an assistant can nudge a giver the
--- same way from the coverage strip, once every 30 seconds each. Anyone may whisper us
--- "!bc" for their assignments.
+-- already old. Assignments and Overrides have a Whisper now button for it.
+-- On a ready check a giver only hears what's missing: "[BC] Fortitude
+-- missing on: Grom, Jaina (party 3), Thrall, Uther". A click on a Group
+-- buffs icon nudges a giver the same way, once every 30 seconds each.
+-- Anyone may whisper us "!bc" for their assignments.
 --
 -- A giver also hears when their long buffs or blessings run out: once when
 -- they run out soon, and again when they ran out or are missing (W.expiry),
@@ -47,6 +47,9 @@
 -- assignments were all taken away hears that once, so they don't keep
 -- doing what we last told them.
 --
+-- A shaman with ShamanPower who gets their totems through it (ShamanPower.lua)
+-- hears nothing from us either. Their ShamanPower shows the totems.
+--
 -- We wait a little after joining a group, until we've heard who runs the
 -- addon. Without that, everyone would look like they don't.
 --
@@ -65,6 +68,14 @@ local format = string.format
 
 local W = {}
 NS.Whisper = W
+
+-- Whether player `name` hears their assignments some other way than our
+-- whispers: they run the addon, or ShamanPower shows them their totems.
+local function heard(name)
+    if S.hasAddon(name) then return true end
+    local SP = NS.ShamanPower
+    return SP ~= nil and SP.covers(name)
+end
 
 local MAX_LINE = 240
 local SETTLE = 10
@@ -349,7 +360,7 @@ local function tell()
     told = true
     local n = 0
     for _, m in ipairs(R.list()) do
-        if not m.me and m.online and not S.hasAddon(m.name) then n = n + 1 end
+        if not m.me and m.online and not heard(m.name) then n = n + 1 end
     end
     NS.print("You're the Assignments Leader, so you whisper the %s without the addon. Turn this off in Settings.",
              n == 1 and "1 player" or format("%d players", n))
@@ -359,8 +370,9 @@ local NONE_NOW = TAG .. "You have no assignments now."
 
 -- Whispers each player without the addon their duties, when they changed
 -- since we last did, or always with `again`. `force` sends even when we
--- don't run the board (the button on the Assignments page). In combat it
--- waits until combat ends, and a forced one stays forced.
+-- don't run the board (the Whisper now button). In combat it waits until
+-- combat ends, and a forced one stays forced. Returns how many it
+-- whispered, and their names.
 function W.all(again, force)
     if NS.mock or not R.grouped() then return 0 end
     if not force then
@@ -379,31 +391,50 @@ function W.all(again, force)
         return 0
     end
     kept()
-    local n = 0
+    local n, names = 0, {}
     for _, m in ipairs(R.list()) do
         -- One still outside hears it when they come in (the ticker below).
-        if not m.me and m.online and not S.hasAddon(m.name) and (force or R.inside(m) and not W.resting(m)) then
+        if not m.me and m.online and not heard(m.name) and (force or R.inside(m) and not W.resting(m)) then
             local text = W.text(m.name)
+            local sent = false
             if text and (again or said[m.name] ~= text) then
                 said[m.name] = text
-                if queue(m.name, text, not force) then n = n + 1 end
+                sent = queue(m.name, text, not force)
             elseif not text and said[m.name] and said[m.name] ~= NONE_NOW then
                 -- We told them assignments they no longer have.
                 said[m.name] = NONE_NOW
-                if queue(m.name, NONE_NOW, not force) then n = n + 1 end
+                sent = queue(m.name, NONE_NOW, not force)
+            end
+            if sent then
+                n = n + 1
+                names[n] = m.name
             end
         end
     end
     if n > 0 and not force then tell() end
-    return n
+    return n, names
 end
 
--- The "Whisper assignments" button and /bbc whisper: whispers everyone
--- without the addon their assignments now, even when we don't run the
--- board. Only the leader, the assistants and whoever runs the board may,
--- like the button. In combat
--- it whispers once combat ends. Says what it did in chat, and returns how
--- many players it whispered, or nil when it didn't (yet).
+-- The players here a whisper can reach who don't have the addon: online,
+-- and not us. Our real group, never the mock raid.
+function W.lacking()
+    local t = {}
+    for _, m in ipairs(R.real.list()) do
+        if not m.me and m.online and not heard(m.name) then t[#t + 1] = m end
+    end
+    return t
+end
+
+-- What we last whispered on request: { n, names, at }, for the button to
+-- say "Whispered 8" for a while. NS.signal("whispered") says it changed.
+W.sent = nil
+
+-- The "Whisper now" button and /bbc whisper: whispers everyone without the
+-- addon their assignments now, even when we don't run the board. Only the
+-- leader, the assistants and whoever runs the board may, like the button.
+-- In combat it whispers once combat ends. Says what it did in chat, and
+-- returns how many players it whispered and their names, or nil when it
+-- didn't (yet).
 function W.request()
     if NS.mock then
         NS.print("End the mock raid to whisper the group.")
@@ -417,10 +448,7 @@ function W.request()
         NS.print("Only the leader, an assistant or the Assignments Leader can whisper.")
         return nil
     end
-    local without = 0
-    for _, m in ipairs(R.real.list()) do
-        if not m.me and m.online and not S.hasAddon(m.name) then without = without + 1 end
-    end
+    local without = #W.lacking()
     if without == 0 then
         NS.print("Everyone here has the addon.")
         return nil
@@ -430,9 +458,11 @@ function W.request()
         NS.print("Whispers go out after combat.")
         return nil
     end
-    local n = W.all(true, true)
+    local n, names = W.all(true, true)
     NS.print(n == 1 and "Whispered 1 player." or "Whispered %d players.", n)
-    return n
+    W.sent = { n = n, names = names, at = GetTime() }
+    NS.signal("whispered")
+    return n, names
 end
 
 -- On a ready check: whispers each giver without the addon what their
@@ -450,7 +480,7 @@ function W.ready()
         local plan = Du.plan(job.id)
         for _, a in ipairs(plan and plan.active and plan.list or {}) do
             local g = a.giver
-            if not g.me and g.online and not S.hasAddon(g.name) and R.close(g) and R.inside(g)
+            if not g.me and g.online and not heard(g.name) and R.close(g) and R.inside(g)
                and not W.resting(g) then
                 local text = W.missingText(a)
                 if text then
@@ -574,7 +604,7 @@ local function expiryGivers()
         for _, a in ipairs(plan and plan.active and plan.list or NONE) do
             local g = a.giver
             local long = a.bless or (a.buff and a.buff.kind == "long")
-            if long and not a.spare and not a.backup and not g.me and g.online and not S.hasAddon(g.name) then
+            if long and not a.spare and not a.backup and not g.me and g.online and not heard(g.name) then
                 local list = givers[g.name] or { giver = g }
                 givers[g.name] = list
                 list[#list + 1] = a
@@ -736,8 +766,10 @@ NS.on("PLAYER_REGEN_ENABLED", function()
     if W.forced then
         -- Someone pressed the button or typed /bbc whisper in combat.
         W.forced, W.pending = false, false
-        local n = W.all(true, true)
+        local n, names = W.all(true, true)
         NS.print(n == 1 and "Whispered 1 player." or "Whispered %d players.", n)
+        W.sent = { n = n, names = names, at = GetTime() }
+        NS.signal("whispered")
     elseif W.pending then
         W.pending = false
         W.all(false)

@@ -3,9 +3,13 @@
 -- player goes in the raid, so the raid pane previews it.
 --
 -- It's BayovCore's preset box (Modules/Presets.lua) for our plans, in the
--- same look and words. One row says which plan the raid uses:
+-- same words, drawn flat on the page as one row with a faint line under it.
+-- It says which plan the raid uses:
 --
---   PLAN  [Naxx main v]  25 players, auto in Naxxramas              [Save]
+--   PLAN  [Naxx main v] ↶ ↷  [Unsaved]  25 players        [Save] [page's buttons]
+--
+-- The page's own buttons (Config.lua) sit at the row's right, so the row
+-- leaves them room.
 --
 -- Its button opens the picker: a search box, Auto and Off at the top, the
 -- plans in folders, and New, New folder and Import along the bottom. Each
@@ -48,8 +52,10 @@ local WHITE = { 1, 1, 1 }
 local ROW_H = 26
 local PAD = 10
 local GAP = 6
--- How tall the box is, for the pane to keep room for it.
-Pr.HEIGHT = PAD + ROW_H + PAD
+-- How tall the row is, and where its middle is, for the page's buttons
+-- beside it (Config.lua).
+Pr.HEIGHT = ROW_H + 6
+Pr.MID = ROW_H / 2 + 1
 
 -- Auto and Off, the choices that aren't plans. Tables, so no plan's name can
 -- be mistaken for one.
@@ -91,6 +97,9 @@ local function choiceName(c)
     if c == AUTO then return "Auto" end
     if c == OFF then return "Off" end
 end
+
+-- What the picker's button says with no plan picked.
+local NONE = "No plan"
 
 -- =============================================================
 -- The spec
@@ -506,7 +515,7 @@ local function paintPicker()
             r.info:ClearAllPoints()
             r.info:SetPoint("RIGHT", r, "RIGHT", -8, 0)
             r.info:SetPoint("LEFT", r.tag, "RIGHT", 8, 0)
-            r.info:SetText(c == AUTO and (autoHere or "nothing set here") or "")
+            r.info:SetText(c == AUTO and (autoHere or "nothing set here") or "no plan in use")
             r.canMore = false
             r:SetScript("OnClick", function()
                 f:Hide()
@@ -848,7 +857,10 @@ local function historyButton(box, glyph, word, can, text, run)
     b.tip = function(self)
         local what = (text() or ""):match("^%a+: (.+)$")
         if what then
-            tip(self, word, what:sub(1, 1):upper() .. what:sub(2) .. ".")
+            -- An undo also says what auto moved with the step (Du.undoAlso).
+            local lines = { what:sub(1, 1):upper() .. what:sub(2) .. "." }
+            for _, l in ipairs(word == "Undo" and NS.Duties.undoAlso() or {}) do lines[#lines + 1] = l end
+            T.tip(self, word, lines)
         else
             tip(self, word, format("Nothing to %s.", word:lower()))
         end
@@ -866,9 +878,10 @@ end
 function Pr.box(parent, spec)
     spec = spec or Pr.spec
     local box = CreateFrame("Frame", nil, parent)
-    box.bg = T.fill(box, T.INPUT, 0.6)
-    box.bg:SetAllPoints(box)
-    T.border(box, WHITE, 0.08)
+    box.line = T.fill(box, WHITE, 0.07, "BORDER")
+    box.line:SetHeight(1)
+    box.line:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", 0, 0)
+    box.line:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", 0, 0)
 
     box.label = rowLabel(box, spec.noun:upper())
     box.pick = choiceButton(box)
@@ -888,6 +901,11 @@ function Pr.box(parent, spec)
     end)
     box.info = T.text(box, 12, false, T.A_DIM)
     box.info:SetWordWrap(false)
+    -- Changes the mock raid has and no plan does, once there are some.
+    box.unsaved = T.chip(box)
+    box.unsaved:EnableMouse(true)
+    box.unsaved:SetScript("OnEnter", function(self) tip(self, "Unsaved", spec.unsavedTip()) end)
+    box.unsaved:SetScript("OnLeave", untip)
     box.actions = {}
     for _, x in ipairs(spec.buttons or {}) do
         local b = T.button(box, x.label, nil, 22, x.main)
@@ -901,21 +919,24 @@ function Pr.box(parent, spec)
         if picker and picker:IsShown() and picker.owner == box.pick then picker:Hide() end
     end)
 
-    -- Places the box at (x, y) of `root`, `w` wide, and answers the y under
-    -- it. Pr.repaint places it again where it was.
-    function box:place(root, x, y, w)
-        self.at = { root, x, y, w }
-        local inner = w - PAD * 2
+    -- Places the row at (x, y) of `root`, `w` wide, with `reserve` at its
+    -- right left free for the page's buttons, and answers the y under it.
+    -- Pr.repaint places it again where it was.
+    function box:place(root, x, y, w, reserve)
+        self.at = { root, x, y, w, reserve }
+        reserve = reserve or 0
+        local inner = w - reserve
         local labelW = (self.label:GetStringWidth() or 40) + 12
-        local mid = PAD + ROW_H / 2
+        local mid = Pr.MID
         self.label:ClearAllPoints()
-        self.label:SetPoint("LEFT", self, "TOPLEFT", PAD, -mid)
+        self.label:SetPoint("LEFT", self, "TOPLEFT", 0, -mid)
 
         local id, using, pick = spec.shown(), spec.inUse(), spec.pick()
         local following = id == using
         local text
         if id == nil then
-            text = pick == OFF and "Off" or "None"
+            -- Off in the picker and no plan yet look the same here: no plan.
+            text = NONE
         elseif following and pick == AUTO then
             -- What Auto took goes beside the button.
             text = "Auto"
@@ -935,7 +956,7 @@ function Pr.box(parent, spec)
                 if prev then
                     b:SetPoint("RIGHT", prev, "LEFT", -GAP, 0)
                 else
-                    b:SetPoint("RIGHT", self, "TOPRIGHT", -PAD, -mid)
+                    b:SetPoint("RIGHT", self, "TOPRIGHT", -reserve, -mid)
                 end
                 rightW = rightW + b:GetWidth() + GAP
                 prev = b
@@ -952,7 +973,7 @@ function Pr.box(parent, spec)
         if away then
             self.chip:show("Not in use", AMBER)
             self.useIt:SetText(spec.useLabel())
-            self.back:SetText("Back to " .. (choiceName(pick) or using or "None"))
+            self.back:SetText("Back to " .. (pick == AUTO and "Auto" or using or NONE:lower()))
             awayW = 8 + self.chip:GetWidth() + 6 + self.useIt:GetWidth() + 10 + self.back:GetWidth()
             -- A long name leaves the button too little room, so it goes.
             if inner - labelW - awayW - rightW - 10 < 80 then
@@ -964,10 +985,11 @@ function Pr.box(parent, spec)
 
         -- The button gets what room is left, within limits.
         local histW = 6 + HIST + 2 + HIST
-        local hi = max(80, min(240, inner - labelW - awayW - rightW - histW - 10))
+        local unsavedW = following and spec.unsaved and spec.unsaved() and 70 or 0
+        local hi = max(80, min(240, inner - labelW - awayW - rightW - histW - unsavedW - 10))
         self.pick:fit(text, min(120, hi), hi)
         self.pick:ClearAllPoints()
-        self.pick:SetPoint("LEFT", self, "TOPLEFT", PAD + labelW, -mid)
+        self.pick:SetPoint("LEFT", self, "TOPLEFT", labelW, -mid)
         self.undo:ClearAllPoints()
         self.undo:SetPoint("LEFT", self.pick, "RIGHT", 6, 0)
         self.redo:ClearAllPoints()
@@ -985,6 +1007,17 @@ function Pr.box(parent, spec)
             self.back:SetPoint("LEFT", self.useIt, "RIGHT", 10, 0)
             after = self.back
             leftW = leftW + awayW
+        end
+
+        -- Unsaved, in orange, after the history buttons or the way back.
+        local unsaved = following and spec.unsaved and spec.unsaved()
+        self.unsaved:SetShown(unsaved and true or false)
+        if unsaved then
+            self.unsaved:show("Unsaved", T.ORANGE)
+            self.unsaved:ClearAllPoints()
+            self.unsaved:SetPoint("LEFT", after, "RIGHT", 8, 0)
+            after = self.unsaved
+            leftW = leftW + 8 + self.unsaved:GetWidth()
         end
 
         local p = id and entry(spec, id)
@@ -1168,18 +1201,27 @@ function spec.pickTip()
     return "Picking one puts it in use. Players not here show dimmed."
 end
 
--- What the one in use comes to now: who of it isn't here, or that the mock
--- raid has changes it doesn't have yet.
+-- What the one in use comes to now: who of it isn't here.
 function spec.useInfo()
-    if not M.on() then
-        local name = Pl.active()
-        local n = name and #Pl.missing(name) or 0
-        return n > 0 and format("%d %s", n, n == 1 and "isn't here" or "aren't here") or ""
-    end
-    if M.on() and Pl.dirty() and (Pl.current() or #R.list() > 1) then
-        return T.hex(T.ACCENT) .. (Pl.current() and "edited" or "not saved") .. "|r"
-    end
-    return ""
+    if M.on() then return "" end
+    local name = Pl.active()
+    local n = name and #Pl.missing(name) or 0
+    return n > 0 and format("%d %s", n, n == 1 and "isn't here" or "aren't here") or ""
+end
+
+-- Whether the mock raid has changes no plan has: a plan's, edited, or a
+-- mock raid no plan has, once a change was made in it. A mock raid fresh
+-- from the size buttons isn't unsaved yet, though Save can keep it.
+function spec.unsaved()
+    if not (M.on() and Pl.dirty()) then return false end
+    if Pl.current() then return true end
+    return #R.list() > 1 and NS.Duties.canUndo()
+end
+
+function spec.unsavedTip()
+    local name = Pl.current()
+    if name then return format("Your changes to %s aren't saved. Save keeps them.", name) end
+    return "This mock raid isn't a plan yet. Save keeps it."
 end
 
 function spec.canNew() return true end

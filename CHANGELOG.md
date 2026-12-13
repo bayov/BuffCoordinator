@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.2.7
+
+### New
+
+- Click a card on Assignments to pick who gives it, or drag a player onto it. A change that moved other assignments says what moved, and Undo puts those back too.
+- The raid pane lists what's missing and why, and an "+ Add player" row adds someone by hand.
+- "Whisper now" on a missing buff whispers its giver right away.
+- The HUD's LOW RANK word is red, on a dark plate so it reads on any icon.
+- Shamans who run ShamanPower show up with the totems they know and their spec. When the Assignments Leader is the leader or an assistant, their ShamanPower gets the totems the assignments give them, and they get no whispers.
+- When a leader or assistant sets totems in ShamanPower, the assignments show those for ShamanPower shamans and stop sending their own.
+- Shamans: "Load into Call" on the You page puts your assigned totems into Call of the Elements, at your best rank. Settings, Keep Call of the Elements does it whenever they change.
+- Dark Inspiration is a party buff: each Shadow priest is assigned to their party, and the suggested group moves count it.
+
+### Changed
+
+- The coverage strip is gone. Group buffs shows the same buffs.
+- The window has its tabs in the header and a status chip that says whether all is covered. Unsaved changes show an Unsaved chip.
+- The You page lists what you give in rows, and pages read more plainly throughout.
+- The HUD's glow lines are thicker and longer, so they show on busy icon art.
+- The countdown sits in the middle of the icon by default. Settings, Countdown position puts it back on the top edge.
+- "Say what's next" is on by default, and the Next buff button shows its key.
+- Settings are grouped more plainly.
+- Blood Pact is on by default. Affliction and Destruction warlocks give it, Demonology ones don't.
+
+### Fixed
+
+- A death no longer reshuffles the assignments.
+- Main tank and Main assist in a player's menu work again. The game blocked them with an error.
+- Group buffs hides in battlegrounds, where the game doesn't let addons see buffs. They used to say 0/39 there.
+- A buff nobody's been checked for yet says ?, not 0/40.
+- Group buffs and Target debuffs keep their left or right edge when a buff comes or goes, so a row lined up with your party frames stays lined up.
+- No more DOWNRANK at level 60 for ranks only a book teaches, like Blessing of Wisdom 6 and Might 7, Battle Shout 7 or Prayer of Fortitude. Nobody is expected to have those unless they learned them.
+
 ## 0.2.6
 
 ### New

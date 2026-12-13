@@ -241,7 +241,8 @@ end
 
 -- Players `names` in words: "everyone" when it's everyone here, a class's
 -- plural when it's all of them here ("warriors"), else their names, or "5
--- players" past four. The second value is whether it's one player.
+-- players" past four ("5 players in group 2" when they share a group). The
+-- second value is whether it's one player.
 local function whoWords(names, members)
     local set, byClass, here, online = {}, {}, {}, 0
     for _, n in ipairs(names) do set[n] = true end
@@ -268,7 +269,17 @@ local function whoWords(names, members)
             for _, n in ipairs(list) do parts[#parts + 1] = n end
         end
     end
-    if #parts > 4 then return format("%d players", #names), false end
+    if #parts > 4 then
+        local g
+        for _, m in ipairs(members) do
+            if set[m.name] then
+                if g ~= nil and m.group ~= g then g = false end
+                if g == nil then g = m.group end
+            end
+        end
+        if g then return format("%d players in group %d", #names, g), false end
+        return format("%d players", #names), false
+    end
     return andList(parts), #names == 1
 end
 

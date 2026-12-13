@@ -8,9 +8,10 @@
 -- them from, best first:
 --   1. a spec the leader set by hand (`db.specs`)
 --   2. our own talents, for us
---   3. FojjiCore's spec messages ("FJSPEC"), which every client hears, so
+--   3. ShamanPower's spec messages, for a shaman running it (ShamanPower.lua)
+--   4. FojjiCore's spec messages ("FJSPEC"), which every client hears, so
 --      never FojjiCore's own lookup, which only our client has
---   4. the role the raid leader gave them (a druid tank is Feral)
+--   5. the role the raid leader gave them (a druid tank is Feral)
 -- Without any of that a player only has the tags every spec of their class
 -- shares, so a druid we know nothing about never gets Intellect.
 
@@ -139,11 +140,16 @@ end
 
 local ownTree
 -- What we learned of a player's spec, leaving out one set by hand: the tree
--- number and where from ("talents", "told", "fojji" or "role"), or nil.
+-- number and where from ("talents", "told", "shamanpower", "fojji" or
+-- "role"), or nil.
 local function learned(m)
     if m.me and ownTree then return ownTree, "talents" end
     local told = R.told[m.name]
     if told and R.spec(m.class, told) then return told, "told" end
+    local SP = NS.ShamanPower
+    local spKey = SP and SP.spec(m.name)
+    local spTree = spKey and R.treeOfKey(m.class, spKey)
+    if spTree then return spTree, "shamanpower" end
     local key = R.fjspec[m.name]
     local tree = key and R.treeOfKey(m.class, key)
     if tree then return tree, "fojji" end
@@ -153,7 +159,8 @@ local function learned(m)
 end
 
 -- A player's spec as the tree number, and where we learned it: "set",
--- "talents", "told", "fojji" or "role". nil when we don't know.
+-- "talents", "told", "shamanpower", "fojji" or "role". nil when we don't
+-- know.
 --
 -- A spec set by hand wins over everything we learn, and stays until it's
 -- cleared. So after a respec it can be wrong, and R.describe keeps what we
@@ -226,6 +233,14 @@ local roster, byName, me = {}, {}, nil
 R.list = function() return roster end
 R.byName = function(name) return byName[name] end
 R.me = function() return me end
+
+-- A player's first name, or the last name when someone else in the group has
+-- the same first name.
+function R.shortName(name)
+    local names = {}
+    for _, m in ipairs(R.list()) do names[#names + 1] = m.name end
+    return NS.Util.shortName(name, names)
+end
 
 -- The group we're really in, even in a mock raid, for what we send and take
 -- from it (Sync.lua). It answers like R itself.
@@ -306,17 +321,22 @@ local function mockList()
 end
 
 -- What a scan's listeners care about, as one string: each member's unit,
--- name, party, rank, whether they're online or dead, class, spec and where
--- it's from, the raid role they were given and main tank or assist. Every
+-- name, party, rank, whether they're online, class, spec and where it's from,
+-- the raid role they were given and main tank or assist. Every
 -- GROUP_ROSTER_UPDATE and UNIT_CONNECTION scans, and the "roster" signal
 -- works out the whole board, the HUD, the page and the whisper timer again.
 -- So a scan that finds all of it as it was doesn't signal.
+--
+-- Who is dead isn't in it, because the board doesn't depend on it. In a 40-man
+-- battleground somebody died between nearly any two scans, so every one of
+-- them worked out the same board again. A scan that finds only that changed
+-- signals "life" instead (Tracking.lua).
 local last
 
 local function signature(list)
     local t = {}
     for _, m in ipairs(list) do
-        t[#t + 1] = table.concat({ m.unit, m.name, m.group, m.rank or 0, m.online and 1 or 0, m.dead and 1 or 0,
+        t[#t + 1] = table.concat({ m.unit, m.name, m.group, m.rank or 0, m.online and 1 or 0,
                                    m.class, m.spec or "", m.specFrom or "", m.learned or "", m.assigned or "",
                                    m.mark or "", m.me and 1 or 0, m.level or 0 }, "\t")
     end
@@ -326,15 +346,21 @@ end
 -- Copies what `new` says into the records of `old`, the same players in the
 -- same order. Others hold on to the records, like Tracking's players by
 -- unit, so an unchanged scan keeps them and only freshens what we don't
--- compare, like the zone.
+-- compare, like the zone. Answers the players who died or came back, or nil.
 local function refresh(old, new)
+    local died
     for i, m in ipairs(new) do
         local o = old[i]
+        if o.dead ~= m.dead then
+            died = died or {}
+            died[#died + 1] = o
+        end
         for k in pairs(o) do
             if m[k] == nil then o[k] = nil end
         end
         for k, v in pairs(m) do o[k] = v end
     end
+    return died
 end
 
 -- A scan we put off until combat ends: nil for none, else whether it was
@@ -353,8 +379,9 @@ local function holding()
     return InCombatLockdown and InCombatLockdown() and R.real.grouped() and #group > 1 or false
 end
 
--- Scans the group again, and signals "roster" when something changed.
--- `force` signals either way.
+-- Scans the group again, and signals "roster" when something changed, or
+-- "life" when all that changed is who is dead. `force` signals "roster" either
+-- way.
 function R.scan(force)
     ownTree = R.ownTree()
     if holding() then
@@ -393,8 +420,9 @@ function R.scan(force)
     local shown = NS.mock and mockList() or list
     local sig = (NS.mock and "mock\n" .. signature(list) .. "\n\n" or "real\n") .. signature(shown)
     local same = not force and sig == last
+    local died
     if same then
-        refresh(group, list)
+        died = refresh(group, list)
         if shown ~= list then refresh(roster, shown) end
     else
         last = sig
@@ -420,7 +448,11 @@ function R.scan(force)
             NS.db.people[m.name] = p
         end
     end
-    if not same then NS.signal("roster") end
+    if not same then
+        NS.signal("roster")
+    elseif died then
+        NS.signal("life", died)
+    end
     return roster
 end
 

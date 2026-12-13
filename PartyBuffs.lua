@@ -22,7 +22,8 @@ local pageWidth, reachesParty = K.pageWidth, K.reachesParty
 -- Party buffs
 -- =============================================================
 -- The buffs that reach only the giver's party: a paladin's aura, a shaman's
--- totem of each element and the Imp's Blood Pact. Only the kinds someone
+-- totem of each element, the Imp's Blood Pact and a Shadow priest's Dark
+-- Inspiration. Only the kinds someone
 -- here gives show, and the ones that are missing.
 --
 -- A party gets a card for each, the same as the sections above it. A raid
@@ -35,8 +36,9 @@ local PARTY_ROWS = {
     { label = "Water totem", element = "water" },
     { label = "Air totem", element = "air" },
     { label = "Blood Pact", job = "bloodpact" },
+    { label = "Dark Inspiration", job = "darkinspiration" },
 }
-local LABEL_W, HEAD_H, ROW_H, ROW_GAP, COL_GAP = 104, 22, 30, 2, 3
+local LABEL_W, HEAD_H, ROW_H, ROW_GAP, COL_GAP = 116, 22, 30, 2, 3
 local CELL_ICON = 22
 -- A column narrower than this has no room for the count, and a raid's
 -- groups that would be narrower go in two blocks.

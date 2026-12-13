@@ -42,6 +42,12 @@
 --   deep      the talent is at the bottom of its tree, so only that spec
 --             has it, and a player of another spec set to give it is an
 --             error
+--   specs     the specs (talent trees) that give it, when not every spec
+--             does, like Blood Pact, which a Demonology warlock's pet doesn't
+--             give. A player whose spec we don't know may still give it.
+--   proc      it comes up on its own from the giver's casts in a fight, so
+--             nobody can put it up between fights. We assign who gives it to
+--             each party, but never count who has it or ask for it.
 --   family    buffs that one giver gives one of at a time, like blessings
 --   group     for a long buff, its group version (Prayer of Fortitude). On
 --             Forever it reaches every raid member within 100 yards of the
@@ -286,7 +292,7 @@ D.BLESSING_ORDER = {
 -- vanilla doesn't. The rest are vanilla's, and we learn more from what we
 -- read on players.
 -- The durations are the client's.
--- source: EllesmereUI_BuffPresets.lua and vanilla spell data 1.60.1.71037
+-- source: EllesmereUI_BuffPresets.lua and vanilla spell data 1.60.1.71346
 D.BUFFS = {
     -- Long buffs
     { id = "fortitude", name = "Power Word: Fortitude", class = "PRIEST", kind = "long",
@@ -318,7 +324,7 @@ D.BUFFS = {
     -- Rank 4 is up to 225 more healing taken, but also up to 113 more
     -- damage taken from each spell. So it's for a tank on a fight of
     -- physical hits, and off unless turned on.
-    -- source: wago SpellEffect 10170 1.60.1.71037
+    -- source: wago SpellEffect 10170 1.60.1.71346
     { id = "amplify", name = "Amplify Magic", class = "MAGE", kind = "long",
       icon = [[Interface\Icons\Spell_Holy_FlashHeal]], optional = true,
       spells = { 1008, 8455, 10169, 10170 }, wants = { "tank" }, duration = 600 },
@@ -434,11 +440,22 @@ D.BUFFS = {
       talent = 1, deep = true, icon = [[Interface\Icons\Spell_Nature_MoonGlow]],
       aura = true, cast = 24858, form = true,
       spells = { 24907 }, wants = { "all" }, excludes = "leaderofthepack" },
-    -- The Imp's. Summoning it is what turns it on.
+    -- The Imp's. Summoning it is what turns it on. Affliction and
+    -- Destruction warlocks keep the Imp out, and Demonology another demon.
     { id = "bloodpact", name = "Blood Pact", class = "WARLOCK", kind = "short", party = true,
-      aura = true, cast = 688, icon = [[Interface\Icons\Spell_Shadow_BloodBoil]], optional = true,
-      spells = { 6307, 7804, 7805, 11766, 11767 }, tip = 11767, wants = { "all" },
+      aura = true, cast = 688, icon = [[Interface\Icons\Spell_Shadow_BloodBoil]],
+      specs = { 1, 3 }, spells = { 6307, 7804, 7805, 11766, 11767 }, tip = 11767, wants = { "all" },
       ask = "your Imp's Blood Pact" },
+    -- A Shadow talent of Forever's: Mind Blast and a full Mind Flay give the
+    -- priest's party 15% more Spirit for 10 seconds. Two Shadow priests in
+    -- one party don't stack it (the 2026-11-16 fix). 1326168 is the buff,
+    -- and 1326159 the talent, which says whether we have it.
+    -- source: wago Spell 1326159 and SpellEffect 1326168 1.60.1.71346
+    { id = "darkinspiration", name = "Dark Inspiration", class = "PRIEST", kind = "short",
+      party = true, aura = true, cast = false, proc = true, talent = 3,
+      icon = [[Interface\Icons\Spell_Warlock_DemonSoul]],
+      how = "Your Mind Blast and full Mind Flay put it up for 10 sec.",
+      spells = { 1326168, 1326159 }, tip = 1326159, wants = { "mana" }, duration = 10 },
     { id = "devotion", name = "Devotion Aura", class = "PALADIN", kind = "short", party = true,
       family = "paladinAura", aura = true, icon = [[Interface\Icons\Spell_Holy_DevotionAura]],
       spells = { 465, 10290, 643, 10291, 1032, 10292, 10293 }, wants = { "all" } },
@@ -493,7 +510,7 @@ D.BUFFS = {
 -- The Forever client has its own copies of Curse of Recklessness rank 4
 -- (1225841) and Hunter's Mark rank 4 (1213268), with vanilla's numbers.
 -- They're the same debuff on the target, so they count.
--- source: vanilla spell data 1.60.1.71037
+-- source: vanilla spell data 1.60.1.71346
 D.DEBUFFS = {
     { id = "sunder", name = "Sunder Armor", class = "WARRIOR", family = "armor", stacks = 5,
       icon = [[Interface\Icons\Ability_Warrior_Sunder]],
@@ -566,12 +583,79 @@ end
 -- `ranks` is { spell, level, ... }, rank 1 first, and `groupRanks` the same
 -- for its group version, like Prayer of Fortitude. A level of 0 is a rank a
 -- talent teaches. A buff without ranks holds nobody back (Duties.lua).
+--
+-- `books` is the set of its rank spells that a book teaches and no trainer,
+-- like Blessing of Wisdom 6. Nobody has one of those just for being level 60.
 do
     local data = NS.RanksData or {}
+    local book = {}
+    for _, spell in ipairs(data.books or {}) do book[spell] = true end
     for id, b in pairs(D.BY_ID) do
         b.ranks = data.ranks and data.ranks[id]
         b.groupRanks = data.groups and data.groups[id]
+        for i = 1, b.ranks and #b.ranks or 0, 2 do
+            if book[b.ranks[i]] then
+                b.books = b.books or {}
+                b.books[b.ranks[i]] = true
+            end
+        end
     end
+end
+
+-- A rank by level: who gives which rank, and which rank an aura is. Duties.lua
+-- works the board out with them, and BayovCore's Buff Ask reads them here.
+-- The game won't put a rank on a player more than RANK_REACH levels below
+-- it. Fortitude rank 4 is level 36, so a level 20 player takes rank 3 at
+-- most.
+local RANK_REACH = 10
+D.RANK_REACH = RANK_REACH
+
+-- The best rank of `b` a giver of level `level` has, that a player of level
+-- `target` can take, as (rank, its spell, its level). `known(spell)`, when
+-- given, says which ranks the giver learned, and with none of them known we
+-- go by the level alone. By the level alone, a book rank doesn't count. 0
+-- when there's no such rank, and nil for a buff without ranks.
+function D.rankFor(b, level, target, known)
+    local r = b.ranks
+    if not r then return nil end
+    local books = b.books
+    local best, spell, at = 0, nil, nil
+    local function pick(check)
+        for i = 1, #r / 2 do
+            local s, lv = r[2 * i - 1], r[2 * i]
+            if (not level or lv <= level) and (not target or lv <= target + RANK_REACH)
+               and (check and known(s) or not check and not (books and books[s])) then
+                best, spell, at = i, s, lv
+            end
+        end
+    end
+    if known then pick(true) end
+    if best == 0 then pick(false) end
+    return best, spell, at
+end
+
+-- The rank of `b` that aura spell `id` is and the level it's learned at, or
+-- nil. A group version counts as the best rank of its level: Prayer of
+-- Fortitude at level 48 is as good as Fortitude rank 5.
+function D.rankOfSpell(b, id)
+    local r = b.ranks
+    for i = 1, r and #r / 2 or 0 do
+        if r[2 * i - 1] == id then return i, r[2 * i] end
+    end
+    local g = b.groupRanks
+    for i = 1, g and r and #g / 2 or 0 do
+        if g[2 * i - 1] == id then return D.rankAtLevel(b, g[2 * i]), g[2 * i] end
+    end
+    return nil
+end
+
+-- The best rank of `b` learned by `level`, or nil when there's none.
+function D.rankAtLevel(b, level)
+    local r, best = b.ranks, nil
+    for i = 1, r and #r / 2 or 0 do
+        if r[2 * i] <= level then best = i end
+    end
+    return best
 end
 
 -- =============================================================
@@ -651,6 +735,8 @@ D.JOBS = {
     { id = "moonkin", kind = "single", section = "Auras", buff = "moonkin" },
     { id = "bloodpact", kind = "single", section = "Auras", buff = "bloodpact",
       scope = "party" },
+    { id = "darkinspiration", kind = "single", section = "Auras", buff = "darkinspiration",
+      scope = "party" },
 
     { id = "armor", kind = "single", section = "Debuffs", title = "Armor",
       scope = "target", options = { "sunder", "expose" }, prefer = { "tank", "protection" } },
@@ -674,7 +760,7 @@ D.JOBS = {
 }
 
 -- Every job by its ID. A job's buffs are `options`, or its one `buff`. A job
--- is optional when all its buffs are (Shadow Protection, Blood Pact).
+-- is optional when all its buffs are (Shadow Protection, Amplify Magic).
 D.JOB = {}
 for _, j in ipairs(D.JOBS) do
     j.options = j.options or { j.buff }

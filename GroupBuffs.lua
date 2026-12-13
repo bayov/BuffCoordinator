@@ -3,8 +3,9 @@
 -- Each icon is a long buff the assignments put on players (Fortitude, each
 -- blessing, Mark of the Wild), with how many have it of how many get it
 -- ("17/20") in the corner. The count is red while someone is missing it,
--- the running out colour while it only runs out soon, and green when all is
--- up. The tooltip names who is missing it and who gives it.
+-- and the running out colour while it only runs out soon, and green when
+-- all have it. The tooltip names who is missing it
+-- and who gives it.
 --
 -- A click whispers each giver who's missing their buff (Whisper.lua's
 -- nudge), out of combat. A Shift-click says it in the group's chat. A
@@ -18,7 +19,8 @@
 --
 -- The row of icons, its settings, Preview and move mode are Widget.lua's.
 -- Reading everyone's buffs is many more reads than our own, so we only do
--- that while it shows (Tr.readsAll).
+-- that while it shows (Tr.readsAll). It hides in a battleground, where the
+-- game lets us read nobody's (Tr.blind).
 
 local _, NS = ...
 local D, Du, Tr, O, T, Wd = NS.Data, NS.Duties, NS.Tracking, NS.Options, NS.Theme, NS.Widget
@@ -141,7 +143,7 @@ local function samples()
             for i = 1, s.want - s.have do
                 c.missing[i] = { m = SAMPLE_MISSING[(i - 1) % #SAMPLE_MISSING + 1], soon = i <= (s.soon or 0) }
             end
-            -- One of them shows the DOWNRANK word, to show its look.
+            -- One of them shows the LOW RANK word, to show its look.
             if s.b == "wisdom" then c.low = { { m = SAMPLE_MISSING[1], b = b, rank = 4, want = 6 } } end
             list[#list + 1] = c
         end
@@ -160,6 +162,7 @@ local function paint(f, c, now, glows)
     end
     local missing, soon = counts(c)
     local color
+    local count = c.want > 0 and format("%d/%d", c.have, c.want) or ""
     if missing > 0 then
         color = O.color("glowColor")
     elseif soon > 0 then
@@ -172,8 +175,10 @@ local function paint(f, c, now, glows)
     end
     f.icon:SetDesaturated(c.want == 0)
     local tcolor = c.expires > 0 and c.expires - now <= Tr.rebuffAt(c.b) and O.color("warnColor") or WHITE
-    G.texts(f, c.want > 0 and format("%d/%d", c.have, c.want) or "", color, c.expires, tcolor, now)
-    T.downrank(f, c.low ~= nil and #c.low > 0, O.color("glowColor"), nil, nil, 1.2)
+    -- We read nobody yet, like after a /reload in combat, and "0/40" would
+    -- say nobody has it.
+    if c.want > 0 and c.unknown >= c.want then count = "?" end
+    G.texts(f, count, color, c.expires, tcolor, now, c.low ~= nil and #c.low > 0)
     local key = G.glows(glows) and (missing > 0 and "glowColor" or soon > 0 and "warnColor") or nil
     NS.HUD.glow(f, key)
 end
@@ -193,11 +198,12 @@ end
 
 local function tip(f)
     local c = f.cell
-    local lines = { format("%d of %d have it.", c.have, c.want) }
+    local lines = {}
+    if c.want == 0 or c.unknown < c.want then lines[1] = format("%d of %d have it.", c.have, c.want) end
     local missing, soon = {}, {}
     for _, t in ipairs(c.missing) do
         if t.low then
-            -- The DOWNRANK line below says it.
+            -- The Low rank line below says it.
         elseif t.soon then
             soon[#soon + 1] = t
         else
@@ -268,6 +274,7 @@ G = Wd.new({
     home = { -249, 393 },
     cells = cells, samples = samples, paint = paint, tip = tip, click = click,
     missing = function(c) return #c.missing > 0 end,
+    wanted = function() return not Tr.blind() end,
 })
 G.cells, G.counts, G.ask = cells, counts, click
 NS.GroupBuffs = G

@@ -19,8 +19,9 @@
 --   name, desc
 --             what the page calls it, and the tooltip
 --   inherit   for one of the three's own copy of a setting on All three
---             (the icons' sizes): that setting's key. Until it's overridden
---             it goes by All three's (O.override).
+--             (the icons' sizes, the Next buff button's colours): that
+--             setting's key. Until it's overridden it goes by All three's
+--             (O.override).
 --   group, sub
 --             the tab and the HUD tab's subtab it's on, copied from its
 --             section (O.SECTIONS) below
@@ -125,6 +126,13 @@ local function gapFree()
     return true
 end
 
+-- "Icons line up with" only does something when the icons grow sideways.
+local function growsAcross()
+    local g = O.get("grow")
+    if g == "left" or g == "right" then return true end
+    return false, "Only when icons grow left or right."
+end
+
 O.DECLS = {
     -- When we run the board: what reaches the rest of the group
     whisper = { default = true, kind = "bool", section = "Board", order = 1,
@@ -140,7 +148,7 @@ O.DECLS = {
         name = "Let players suggest changes",
         desc = "Players without rank can send you changes to apply or turn down. When off, they can only look." },
     planHint = { default = true, kind = "bool", section = "Board", order = 5,
-        name = "Say when an instance has a plan (leader)",
+        name = "Say when an instance has a plan",
         desc = "As leader, say in chat when you enter an instance that has a plan." },
 
     -- Chat: lines only we see. Printing changes is here and not under the
@@ -153,18 +161,14 @@ O.DECLS = {
     rebuffMinutes = { default = 5, kind = "number", min = 0, max = 30, step = 1,
         section = "Buffing", order = 1, name = "Rebuff under (min)",
         desc = "Long buffs with less time left count as missing, so you rebuff early." },
+    -- Paladins only (the adapter's `visible` below).
     useGreater = { default = true, kind = "bool", section = "Buffing", order = 2,
         name = "Greater Blessings",
         desc = "Bless a whole class at once when 2+ need it. Takes a Symbol of Kings." },
-    backups = { default = true, kind = "bool", section = "Buffing", order = 3,
-        name = "Show what you back up",
-        desc = "Add HUD icons for others' long buffs and blessings you can cover." },
-    backupDelay = { default = 30, kind = "number", min = 0, max = 300, step = 5,
-        section = "Buffing", order = 4, name = "Backups wait (s)",
-        desc = "Backup icons light up once a buff has been missing this long." },
-    debuffBossesOnly = { default = true, kind = "bool", section = "Buffing", order = 5,
-        name = "Debuffs on bosses only in raids",
-        desc = "In a raid instance, debuff icons light up on bosses only, not on every elite." },
+    -- Shamans only (the adapter's `visible` below), CallTotems.lua.
+    callTotems = { default = false, kind = "bool", section = "Buffing", order = 3,
+        name = "Keep Call of the Elements",
+        desc = "Your assigned totems go into Call of the Elements whenever they change." },
     pullCheck = { default = true, kind = "bool", section = "Buffing", order = 6,
         name = "Pull check",
         desc = "On ready checks, list your buffs that would drop mid-fight." },
@@ -172,7 +176,7 @@ O.DECLS = {
         section = "Buffing", order = 7, name = "Fight length (min)",
         desc = "The pull check flags buffs with less time left than this." },
 
-    -- The HUD, and the coverage strip that goes with it
+    -- The HUD: what it does first, then how its icons are laid out
     showHud = { default = "group", kind = "enum", values = { "always", "group", "never" },
         labels = { always = "Always", group = "In groups", never = "Never" },
         section = "HUD", order = 1, name = "Show the HUD",
@@ -180,7 +184,7 @@ O.DECLS = {
     lock = { default = false, kind = "bool", section = "All", order = 1,
         name = "Lock in place",
         desc = "Stops all three from moving. Unlocked, Shift-drag the Next buff button, or drag a group buff or a debuff." },
-    nextLabel = { default = false, kind = "bool", section = "HUD", order = 3,
+    nextLabel = { default = true, kind = "bool", section = "HUD", order = 2,
         name = "Say what's next",
         desc = "A line by the Next buff button says what the next click or key press does." },
     iconWidth = { inherit = "allWidth", kind = "number", min = 16, max = 160, step = 1,
@@ -193,16 +197,24 @@ O.DECLS = {
         section = "HUDIcons", order = 3, name = "Gap",
         desc = "The space between icons, in screen pixels.", needs = gapFree },
     perRow = { default = 6, kind = "number", min = 1, max = 20, step = 1,
-        section = "HUD", order = 7, name = "Icons per row",
+        section = "HUD", order = 6, name = "Icons per row",
         desc = "How many icons go in a row before a new row starts." },
     grow = { default = "right", kind = "enum", values = { "right", "left", "down", "up" },
         labels = { right = "Right", left = "Left", down = "Down", up = "Up" },
-        section = "HUD", order = 8, name = "Icons grow",
+        section = "HUD", order = 5, name = "Icons grow",
         desc = "Which way new icons go from the Next buff button." },
     rowAlign = { default = "bottom", kind = "enum", values = { "top", "bottom" },
         labels = { top = "Top", bottom = "Bottom" },
-        section = "HUD", order = 9, name = "Icons line up with",
-        desc = "When icons grow left or right: the top or the bottom of the Next buff button." },
+        section = "HUD", order = 7, name = "Icons line up with",
+        desc = "The top or the bottom of the Next buff button.", needs = growsAcross },
+
+    -- What you back up for others, on your HUD
+    backups = { default = true, kind = "bool", section = "Backups", order = 1,
+        name = "Show what you back up",
+        desc = "Add icons for others' long buffs and blessings you can cover." },
+    backupDelay = { default = 30, kind = "number", min = 0, max = 300, step = 5,
+        section = "Backups", order = 2, name = "Backups wait (s)",
+        desc = "Backup icons light up once a buff has been missing this long.", needs = "backups" },
 
     -- The Next buff button (HUD.lua), which looks unlike the icons
     nextWidth = { default = 68, kind = "number", min = 16, max = 160, step = 1,
@@ -228,11 +240,13 @@ O.DECLS = {
     nextCountSize = { default = 18, kind = "number", min = 6, max = 40, step = 1,
         section = "Next", order = 7, name = "Count size",
         desc = "The size of the count, how many are still to buff." },
-    nextMissingColor = { default = "red", kind = "enum", values = O.COLOR_NAMES, labels = colorLabels(), swatches = O.COLORS,
-        section = "Next", order = 8, name = "Missing colour",
+    -- They follow the glow's colours on All three, so missing and running
+    -- out are one colour each on the whole HUD unless set here.
+    nextMissingColor = { inherit = "glowColor", kind = "enum", values = O.COLOR_NAMES, labels = colorLabels(),
+        swatches = O.COLORS, section = "Next", order = 8, name = "Missing colour",
         desc = "The count's colour when someone is missing a buff." },
-    nextWarnColor = { default = "yellow", kind = "enum", values = O.COLOR_NAMES, labels = colorLabels(), swatches = O.COLORS,
-        section = "Next", order = 9, name = "Running out colour",
+    nextWarnColor = { inherit = "warnColor", kind = "enum", values = O.COLOR_NAMES, labels = colorLabels(),
+        swatches = O.COLORS, section = "Next", order = 9, name = "Running out colour",
         desc = "The count's colour when buffs only run out soon." },
     border = { default = true, kind = "bool", section = "All", order = 2,
         name = "Black border",
@@ -243,16 +257,17 @@ O.DECLS = {
     combatAlpha = { inherit = "allCombatAlpha", kind = "number", min = 0.1, max = 1, step = 0.05,
         section = "HUDIcons", order = 7, name = "Opacity in combat",
         desc = "1 is fully solid." },
-    fadeIdle = { default = true, kind = "bool", section = "HUD", order = 12,
+    fadeIdle = { default = true, kind = "bool", section = "HUD", order = 3,
         name = "Fade when all is up",
         desc = "Fade the HUD while your buffs are up. It comes back when one is due." },
-    missingSound = { default = true, kind = "bool", section = "HUD", order = 13,
+    missingSound = { default = true, kind = "bool", section = "HUD", order = 4,
         name = "Sound when a buff goes missing",
         desc = "Play a sound when one of your buffs drops. Out of combat only." },
-    coverage = { default = "raid", kind = "enum", values = { "raid", "group", "never" },
-        labels = { raid = "In raids", group = "In groups", never = "Never" },
-        section = "HUD", order = 14, name = "Coverage strip",
-        desc = "For the leader and players promoted to assistant by hand. Shows how many have each buff. Click one to whisper its giver." },
+    -- On Target debuffs' tab, under its Show row, since it says when that
+    -- one lights up.
+    debuffBossesOnly = { default = true, kind = "bool", section = "Debuffs", order = 1.5,
+        name = "Bosses only in raids",
+        desc = "In a raid instance, debuff icons light up on bosses only, not on every elite." },
 
     -- The text on the HUD's icons
     font = { default = iconFont, kind = "enum", values = O.fonts,
@@ -281,7 +296,7 @@ O.DECLS = {
         desc = "How many of the players you buff have it, like 14/15." },
     timerSize = { inherit = "allTimerSize", kind = "number", min = 6, max = 40, step = 1,
         section = "HUDIcons", order = 5, name = "Countdown size",
-        desc = "The size of the time left, on the top edge of an icon." },
+        desc = "The size of the time left on an icon." },
     showTimer = { default = true, kind = "bool", section = "Text", order = 6,
         name = "Show countdowns",
         desc = "The time left on the buff that runs out first." },
@@ -304,6 +319,12 @@ O.DECLS = {
         name = "Glow in dungeons", desc = "Glow inside dungeons." },
     glowRaid = { default = true, kind = "bool", section = "Glow", order = 6,
         name = "Glow in raids", desc = "Glow inside raids." },
+
+    -- The text on all three's icons.
+    timerAt = { default = "middle", kind = "enum", values = { "middle", "top" },
+        labels = { middle = "Middle", top = "Top edge" },
+        section = "All", order = 6, name = "Countdown position",
+        desc = "In the middle of an icon, or across its top edge." },
 
     -- The icons' sizes and opacity, which all three go by unless one of
     -- them overrides it (`inherit` above)
@@ -373,7 +394,7 @@ local function widget(key, show, section, label, d)
             name = "Count size", desc = d.countDesc },
         Timer = { default = d.timer, kind = "bool", name = "Show countdowns", desc = d.timerDesc },
         TimerSize = { default = 15, kind = "number", min = 6, max = 40, step = 1,
-            name = "Countdown size", desc = "The size of the time left, in the middle of an icon." },
+            name = "Countdown size", desc = "The size of the time left on an icon." },
         Glow = { default = d.glow, kind = "bool", name = "Glow when missing", desc = "Glow like your own icons do." },
         Alpha = { default = 1, kind = "number", min = 0.1, max = 1, step = 0.05,
             name = "Opacity", desc = "Out of combat. 1 is fully solid." },
@@ -420,23 +441,24 @@ widget("debuff", "targetDebuffs", "Debuffs", "target debuffs", {
 -- Each of the three has a child with its copies of All three's Icons
 -- settings, so the rows that can go by All three are together.
 local function iconsSub(id)
-    return { id = id, title = "Icons", full = "Icons", note = "Shared by all HUDs. Override any of them here." }
+    return { id = id, title = "Icons", full = "Icons", note = "These follow All three. Set one here for this one only." }
 end
 O.SECTIONS = {
     { id = "Board", title = "When you're Assignments Leader",
       note = "Whispers and suggestions for your group." },
     { id = "Chat", note = "Lines in your chat that only you see." },
-    { id = "Buffing", note = "When a buff counts as missing, and what you cover for others." },
+    { id = "Buffing", note = "When a buff counts as missing, and the pull check." },
     { id = "Window", note = "This window, and the minimap button that opens it." },
     { id = "HUD", title = "Your assignments", note = "Icons that buff with a click.", group = "hud", sub = "hud",
-      children = { iconsSub("HUDIcons"), { id = "Next", title = "Next buff button" }, { id = "Text" } } },
+      children = { iconsSub("HUDIcons"), { id = "Next", title = "Next buff button" }, { id = "Text" },
+                   { id = "Backups", note = "Icons for buffs you cover when their giver doesn't." } } },
     { id = "Group", title = "Group buffs",
       note = "Everyone's long buffs, and who's missing one.", group = "hud",
       sub = "group", children = { iconsSub("GroupIcons") } },
     { id = "Debuffs", title = "Target debuffs",
       note = "The debuffs your target should have.", group = "hud",
       sub = "debuff", children = { iconsSub("DebuffsIcons") } },
-    { id = "All", title = "All three", note = "These apply to your assignments, group buffs and target debuffs.",
+    { id = "All", title = "All three", note = "Your assignments, group buffs and target debuffs all use these.",
       group = "hud", sub = "all" },
     { id = "Icons", note = "All three go by these, unless one overrides it on its own tab.", group = "hud",
       sub = "all" },
@@ -506,6 +528,9 @@ for i, sec in ipairs(O.sections()) do
     end
 end
 
+-- The settings only one class gets.
+local CLASS_ONLY = { useGreater = "PALADIN", callTotems = "SHAMAN" }
+
 -- Our settings live in NS.db.opts, and NS.db is there only once we've
 -- loaded the saved variables, so the engine asks for it each time. Numbers
 -- are clamped, so a slider dragged past its end lands on the end. Each
@@ -522,6 +547,14 @@ local o = Engine.new({
     store = function() return NS.db end,
     clamp = true,
     apply = function(key, v) NS.signal("option", key, v) end,
+    -- Greater Blessings is a paladin's and Call of the Elements a shaman's.
+    -- Nobody else is offered the row.
+    visible = function(key)
+        local only = CLASS_ONLY[key]
+        if not only then return true end
+        local _, class = UnitClass("player")
+        return class == only
+    end,
 })
 O.engine = o
 -- What the settings engine's page draws from.
@@ -617,7 +650,9 @@ end
 function O.shareSame(opts)
     local copies = {}
     for k, d in pairs(O.DECLS) do
-        if d.inherit then
+        -- Only All three's. The Next buff button's colours follow the glow's,
+        -- but a colour set on one is the player's pick for that one alone.
+        if d.inherit and d.inherit:find("^all") then
             copies[d.inherit] = copies[d.inherit] or {}
             table.insert(copies[d.inherit], k)
         end

@@ -60,6 +60,16 @@
 --             to the value it follows, so it stays put when that one changes.
 --             A reset makes it follow again. A row with both has a default of
 --             its own, and `inherit` does nothing.
+--   share     false: our two accounts each keep their own value (Share.lua).
+--   reload    the change only shows after a /reload. true for any change,
+--             "off" when only turning it off needs one, or a function
+--             (value, running) that answers whether one is needed now, for a
+--             module that knows what it took over this session. `running` is
+--             the value from before the first change of the session. We tell
+--             `Options.reload` when it starts or stops needing one, on every
+--             path a value can change (BayovCore shows a card).
+--   reloadName  what that card calls it, when `name` alone doesn't say whose
+--             look it is.
 --   home      a function that answers the table this key's value is kept
 --             in, instead of `opts`. Supplies' bank alt is one of our
 --             characters, and the game only mails within a realm and
@@ -357,20 +367,70 @@ function Options.new(spec)
         return inRange(key, decl, n)
     end
 
+    -- =========================================================
+    -- What needs a /reload
+    -- =========================================================
+    -- The value each `reload` row had before its first write of the session,
+    -- which is the one that runs: { v, on = it was on at any time, needed }.
+    local ran = {}
+
+    local function latch(key)
+        local decl = decls[key]
+        if not (decl and decl.reload) or ran[key] then return end
+        local v = o.get(key)
+        ran[key] = { v = v, on = v and true or false, needed = false }
+    end
+
+    -- Says when a key starts or stops needing a /reload, after it's applied.
+    local function reloadAfter(key)
+        local decl, r = decls[key], ran[key]
+        if not r then return end
+        local v, needed = o.get(key), nil
+        if v then r.on = true end
+        if type(decl.reload) == "function" then
+            needed = decl.reload(v, r.v) and true or false
+        elseif decl.reload == "off" then
+            needed = r.on and not v
+        else
+            needed = v ~= r.v
+        end
+        if needed == r.needed then return end
+        r.needed = needed
+        if Options.reload then Options.reload(spec.name, key, decl, needed) end
+    end
+
+    local function latchAll()
+        for key in pairs(decls) do latch(key) end
+    end
+    local function reloadAfterAll()
+        for key in pairs(ran) do reloadAfter(key) end
+    end
+
     -- Writes only. Applying is `commit`'s job, because whether a write may
     -- happen at all is a decision about the consumer rather than about
     -- storage.
-    function o.set(key, value)
+    local function put(key, value)
         local t = where(key)
         if not t then return end
+        latch(key)
         if value == o.default(key) and not follower(key) then
             t[key] = nil
         else
             t[key] = value
         end
     end
+    function o.set(key, value)
+        put(key, value)
+        reloadAfter(key)
+    end
 
+    local clear
     function o.reset(key)
+        if key then latch(key) else latchAll() end
+        clear(key)
+        if key then reloadAfter(key) else reloadAfterAll() end
+    end
+    function clear(key)
         if key then
             local t = where(key)
             if t then t[key] = nil end
@@ -459,9 +519,29 @@ function Options.new(spec)
         if v == nil then return false, why end
         local no = refuse()
         if no then return false, no end
-        o.set(key, v)
+        put(key, v)
+        if Options.changed then Options.changed(spec.name, key) end
         if spec.apply then spec.apply(key, v) end
+        reloadAfter(key)
         return true
+    end
+
+    -- A typed value as we'd store it, or nil and why we wouldn't.
+    function o.check(key, value)
+        local decl = decls[key]
+        if not decl then return nil, format("no option %q", key) end
+        if decl.kind == "number" then
+            local n = tonumber(value)
+            if not n then return nil, format("%s is a number", key) end
+            return inRange(key, decl, n)
+        elseif decl.kind == "bool" then
+            return value and true or false
+        elseif decl.kind == "enum" then
+            local found = false
+            for _, v in ipairs(o.values(key)) do found = found or v == value end
+            if not found then return nil, format("%s is one of %s", key, table.concat(o.values(key), ", ")) end
+        end
+        return value
     end
 
     -- The write path for a value that's already typed, like a slider's number
@@ -473,28 +553,68 @@ function Options.new(spec)
     -- the value changed, so a slider dragged onto the value it had redraws
     -- nothing.
     function o.write(key, value)
-        local decl = decls[key]
-        if not decl then return false, format("no option %q", key) end
-        if decl.kind == "number" then
-            local n = tonumber(value)
-            if not n then return false, format("%s is a number", key) end
-            local why
-            value, why = inRange(key, decl, n)
-            if value == nil then return false, why end
-        elseif decl.kind == "bool" then
-            value = value and true or false
-        elseif decl.kind == "enum" then
-            local found = false
-            for _, v in ipairs(o.values(key)) do found = found or v == value end
-            if not found then return false, format("%s is one of %s", key, table.concat(o.values(key), ", ")) end
-        end
+        local why
+        value, why = o.check(key, value)
+        if why then return false, why end
         local no = refuse()
         if no then return false, no end
         local before = stored(key)
-        o.set(key, value)
+        put(key, value)
         if stored(key) == before then return true, false end
+        if Options.changed then Options.changed(spec.name, key) end
         if spec.apply then spec.apply(key, o.get(key)) end
+        reloadAfter(key)
         return true, true
+    end
+
+    -- Values from our other account (Share.lua), as a list of { key, value } or
+    -- { key, gone = true } for one back at its default. They're checked like
+    -- `write` checks, but not refused, since Share.lua waits while we're
+    -- locked.
+    --
+    -- The consumer applies them one by one, as if we had clicked each. Many
+    -- modules do something only for the key they're told, so one apply for all
+    -- of them left part of it as it was until a /reload. After an error in one
+    -- its value stays, and the rest are still applied.
+    --
+    -- `Options.arriving` is true meanwhile, for what wants to know that it isn't
+    -- the player here who changed it.
+    --
+    -- Answers { [key] = true when it took, or why not }, and the errors by key.
+    function o.arrive(list)
+        local done, changed, errors = {}, {}, {}
+        for _, x in ipairs(list) do
+            local key, decl = x.key, decls[x.key]
+            local before = stored(key)
+            if not decl then
+                done[key] = "unknown"
+            elseif decl.home or decl.share == false then
+                done[key] = "stays here"
+            elseif x.gone then
+                latch(key)
+                clear(key)
+                done[key] = true
+            else
+                local value, why = o.check(key, x.value)
+                if why then
+                    done[key] = why
+                else
+                    put(key, value)
+                    done[key] = true
+                end
+            end
+            if done[key] == true and stored(key) ~= before then changed[#changed + 1] = key end
+        end
+        Options.arriving = true
+        for _, key in ipairs(changed) do
+            if spec.apply then
+                local ok, err = pcall(spec.apply, key, o.get(key))
+                if not ok then errors[key] = tostring(err) end
+            end
+            pcall(reloadAfter, key)
+        end
+        Options.arriving = nil
+        return done, errors
     end
 
     -- nil `key` resets every option, which is what the console's bare `reset`
@@ -502,8 +622,11 @@ function Options.new(spec)
     function o.commitReset(key)
         local no = refuse()
         if no then return false, no end
-        o.reset(key)
+        if key then latch(key) else latchAll() end
+        clear(key)
+        if Options.changed then Options.changed(spec.name, key) end
         if spec.apply then spec.apply(key, key and o.get(key) or nil) end
+        if key then reloadAfter(key) else reloadAfterAll() end
         return true
     end
 
@@ -665,6 +788,7 @@ function Options.new(spec)
         commit = o.commit,
         write  = o.write,
         reset  = o.commitReset,
+        arrive = o.arrive,
 
         -- Asked before a control is touched rather than after, so the page
         -- greys out instead of refusing a click. Same condition, same
@@ -722,6 +846,22 @@ function Options.join(...)
         values = byKey("values"), write = byKey("write"),
         follower = byKey("follower"), format = byKey("format"),
         isDefault = byKey("isDefault"), commit = byKey("commit"), reset = byKey("reset"),
+        arrive = function(list)
+            local by, done = {}, {}
+            for _, x in ipairs(list) do
+                local a = owner[x.key]
+                if a then
+                    by[a] = by[a] or {}
+                    table.insert(by[a], x)
+                else
+                    done[x.key] = "unknown"
+                end
+            end
+            for a, mine in pairs(by) do
+                for key, ok in pairs(a.arrive(mine)) do done[key] = ok end
+            end
+            return done
+        end,
         prune = function() for _, a in ipairs(parts) do a.prune() end end,
         locked = function()
             for _, a in ipairs(parts) do

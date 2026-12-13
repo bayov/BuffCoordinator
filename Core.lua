@@ -64,10 +64,11 @@ function NS.classColored(name, class)
 end
 
 -- "E.D." for Elowen Duskwhisper: the first letters of the first and last
--- names.
+-- names. A game name is one word, and "Torvak" gives "To", since its first
+-- and last letters would say little and match too many others.
 function NS.initials(name)
-    local first, last = name:match("^(%S+).-(%S+)$")
-    if not first then return name:sub(1, 1):upper() .. "." end
+    local first, last = name:match("^(%S+)%s.-(%S+)$")
+    if not first then return name:sub(1, 2) end
     return (first:sub(1, 1) .. "." .. last:sub(1, 1) .. "."):upper()
 end
 
@@ -124,7 +125,6 @@ end
 --   planFolder   the folder of each plan, by plan name (Plans.lua)
 --   pins      the players of the real raid the leader keeps in their party
 --             (Arrange.lua)
---   coverage  where the coverage strip sits (Coverage.lua)
 --   kept      the buffs we read, kept over a /reload (Tracking.lua)
 --   remote    the board of whoever else runs it, kept over a /reload
 --             (Sync.lua): { duty, specs, host, closed, at }
@@ -186,6 +186,10 @@ function NS.loadDB()
     -- The talent buffs we saw each player give. Nothing reads them since the
     -- board stopped going by what only our own client saw.
     db.gives = nil
+    -- Where the coverage strip sat, and its setting. Group buffs shows the
+    -- same buffs, so the strip is gone.
+    db.coverage = nil
+    db.opts.coverage = nil
     fresh(db, "hud")
     fresh(db, "window")
     -- The blessing table, the Paladin Overrides window and the Overrides
@@ -303,6 +307,28 @@ end
 NS.soon = NS.Util.soon
 
 -- =============================================================
+-- Public API
+-- =============================================================
+-- Another addon wrote BuffCoordinatorDB[part], like BayovCore when our other
+-- account changed it. `keys` is what changed in it, { [key] = true }.
+function API.changed(part, keys)
+    if not NS.db then return end
+    if part == "opts" then
+        for key in pairs(keys) do NS.signal("option", key, NS.Options.get(key)) end
+    elseif part == "duty" or part == "specs" then
+        NS.Duties.update()
+    elseif part == "pins" then
+        NS.signal("arrange")
+    elseif part == "minimap" then
+        NS.Minimap.refresh()
+    elseif part == "hud" or part == "groupBuffs" then
+        for _, d in ipairs(NS.Movers.list()) do d.place() end
+    else
+        NS.signal("plans")
+    end
+end
+
+-- =============================================================
 -- Start
 -- =============================================================
 NS.on("ADDON_LOADED", function(_, name)
@@ -339,6 +365,13 @@ function NS.rankWord(m)
     if m.rank == 1 then return "assistant" end
     return nil
 end
+
+-- How the addon works, in three lines, at the top of the window's legend.
+NS.HOW_IT_WORKS = {
+    "Auto gives every buff to the best player for it.",
+    "To change who gives one, add an override.",
+    "Everyone with the addon sees the same assignments. The others can get whispers.",
+}
 
 -- What our words mean, in the words a player sees. /bbc help prints the
 -- ones marked `help`, and the window's legend shows them all, so the two

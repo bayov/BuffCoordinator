@@ -1,12 +1,13 @@
 -- Arranging the parties: who sits in which party, for the buffs that reach
 -- only a party.
 --
--- A paladin's aura, a shaman's Mana Spring and a warlock's Blood Pact reach
--- only the giver's own party, so where each player sits decides who gets
--- them. We score a layout by the party buffs each player gets from someone
--- in their party, weighted by how much they want it. A tank wants Devotion
--- Aura and Blood Pact most, healers and casters want Mana Spring, and a
--- Retribution paladin's aura is for melee. Then we look for a better layout
+-- A paladin's aura, a shaman's Mana Spring, a warlock's Blood Pact and a
+-- Shadow priest's Dark Inspiration reach only the giver's own party, so
+-- where each player sits decides who gets them. We score a layout by the
+-- party buffs each player gets from someone in their party, weighted by how
+-- much they want it. A tank wants Devotion Aura and Blood Pact most, healers
+-- and casters want Mana Spring, a Retribution paladin's aura is for melee,
+-- and Dark Inspiration is a little Spirit for anyone with mana. Then we look for a better layout
 -- by swapping two players, or moving one into a party with room, for as long
 -- as that raises the score.
 --
@@ -85,11 +86,13 @@ local function weigh(m)
         ret = Du.canGive(m, by.devotion) and m.spec == 3,
         water = Du.canGive(m, by.manaspring),
         pact = Du.canGive(m, by.bloodpact),
+        insp = Du.canGive(m, by.darkinspiration),
         wAura = tank and 3 or 1,
         wRet = melee and 1 or 0,
         wSecond = (Du.wants(m, by.retribution) or Du.wants(m, by.concentration)) and 0.5 or 0,
         wWater = Du.wants(m, by.manaspring) and (m.tags.healer and 2 or 1.5) or 0,
         wPact = tank and 2 or 0.5,
+        wInsp = Du.wants(m, by.darkinspiration) and 0.3 or 0,
     }
     if weighed then weighed[m.name] = w end
     return w
@@ -119,12 +122,13 @@ end
 
 -- The score of one party, a list of weighed players.
 local function partyScore(list)
-    local auras, ret, water, pact = 0, false, false, false
+    local auras, ret, water, pact, insp = 0, false, false, false, false
     for _, w in ipairs(list) do
         if w.aura then auras = auras + 1 end
         ret = ret or w.ret
         water = water or w.water
         pact = pact or w.pact
+        insp = insp or w.insp
     end
     local s = 0
     for _, w in ipairs(list) do
@@ -133,6 +137,7 @@ local function partyScore(list)
         if ret then s = s + w.wRet end
         if water then s = s + w.wWater end
         if pact then s = s + w.wPact end
+        if insp then s = s + w.wInsp end
     end
     return s
 end
@@ -221,8 +226,8 @@ end
 -- =============================================================
 -- The party buffs a party can be without, in the order of a party's
 -- header: a paladin's aura, Mana Spring and Blood Pact.
-Ar.SLOTS = { "aura", "water", "pact" }
-local WANT = { aura = "wAura", water = "wWater", pact = "wPact" }
+Ar.SLOTS = { "aura", "water", "pact", "insp" }
+local WANT = { aura = "wAura", water = "wWater", pact = "wPact", insp = "wInsp" }
 
 -- The slots someone in `list` (weighed players) gives.
 local function given(list)

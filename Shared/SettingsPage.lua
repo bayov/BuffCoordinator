@@ -1021,6 +1021,7 @@ function mt:changedLines()
     for _, key in ipairs(self:changedKeys()) do
         local decl = a.decls[key] or {}
         local def = decl.default
+        if type(def) == "function" then def = defaultOf(a, key, decl) end
         if type(def) == "boolean" then def = def and "on" or "off" end
         local where = decl.sub and a.subTitles and a.subTitles[decl.sub]
         local name = (where and (where .. ": ") or "") .. (decl.name or key)

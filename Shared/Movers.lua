@@ -461,6 +461,20 @@ function Movers.add(d)
     return d
 end
 
+-- Takes out every part of `feature`, like a module a bank alt goes without, so
+-- unlock mode shows no box for it. Before the game's login, while no box is
+-- drawn yet.
+function Movers.drop(feature)
+    for i = #list, 1, -1 do
+        local d = list[i]
+        if d.feature == feature then
+            table.remove(list, i)
+            byKey[d.key] = nil
+        end
+    end
+    for i, d in ipairs(list) do d.order = i end
+end
+
 -- `fn(d)` hears when one of our boxes moved part `d`, by a drag or a key, so
 -- a settings page can show its new X and Y.
 function Movers.onMoved(fn) movedListeners[#movedListeners + 1] = fn end

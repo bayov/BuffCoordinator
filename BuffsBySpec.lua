@@ -1,14 +1,16 @@
 -- Buffs by Spec, the Needs page (Config.lua): what each spec wants. A
--- column per spec under its icon, and a column for each player with needs
--- of their own after them. The filter over it (Config.lua's C.specFilter)
--- shows three classes at a time: their specs and their players. "Per
--- Player" shows only the players, and "All" every column.
+-- column per spec under its icon, each class's three under its name, and a
+-- column for each player with needs of their own after them. The filter
+-- over it (Config.lua's C.specFilter) shows three classes at a time: their
+-- specs and their players. "Players" shows only the players, and "All"
+-- every column. A spec's icon has how many play it here in its corner, and
+-- is faint when nobody does.
 --
 -- The blessings come first, each column's in order, most wanted at the top
 -- (Priority.lua's Pr.column). Then a row per other buff under the page's
 -- headings. A cell shows the buff's icon, lit when the spec or player wants
 -- it and faded when not. A click turns it on or off (Du.setWant), and a gold
--- line under it says it's an override. Auto gives a buff only to those who
+-- line under it says it's set by hand. Auto gives a buff only to those who
 -- want it, and puts up the aura a party wants most, so this is what auto
 -- aims for. A change here never makes an override warn, since auto aims for
 -- the new wants as well.
@@ -19,24 +21,27 @@
 -- Flametongue.
 --
 -- A right-click on a column's icon puts the whole column back to auto,
--- blessings too. "Add player override" (Bs.addMenu, beside the filter)
--- adds a column for one player, who starts as their spec does. A player's
--- column has their initials over the icon, and a click on it takes it away.
+-- blessings too. The "+" after the last icon (Bs.addMenu) gives one player
+-- a column of needs of their own, starting as their spec does. A player's
+-- column has the start of their name over the icon, and a click on it takes
+-- it away.
 --
--- The box at the left of a row turns its assignment on or off (Du.
--- setEnabled). One turned off gets nobody, and its row is faded. A row of an
--- assignment with several buffs, like Sunder Armor and Expose Armor, turns
--- them all on or off together, and its tooltip says so.
+-- A switch turns an assignment on or off (Du.setEnabled), one per
+-- assignment: on its section's heading when its buffs fill the section,
+-- like the totems, else on its first row, with a faint bracket down the
+-- rows it turns with it (Sunder Armor and Expose Armor). One turned off gets
+-- nobody, says Off, and its rows are faded.
 --
--- Config.lua draws it into a frame of the page (Bs.draw), scaled down to fit
--- when the page is narrower than the grid. The row of icons over the
--- columns stays in sight at the top while the page scrolls down.
+-- Config.lua draws it into a frame of the page (Bs.draw), scaled to fit the
+-- page: down when the page is narrower than the grid, and up a little when
+-- it's wider. The row of icons over the columns stays in sight at the top
+-- while the page scrolls down.
 
 local _, NS = ...
 local D, R, Du, T, Tr = NS.Data, NS.Roster, NS.Duties, NS.Theme, NS.Tracking
 
 local format = string.format
-local min = math.min
+local min, floor = math.min, math.floor
 
 local Bs = {}
 NS.BuffsBySpec = Bs
@@ -46,18 +51,22 @@ local CLASSES = D.CLASSES
 -- row as tall as a blessing's place. The icon in a row's name is smaller.
 local ICON = 20
 local CELL, LABEL_ICON = ICON, 16
--- The on or off box, the buff's name at the left of its row, then the
+-- The on or off switch, the buff's name at the left of its row, then the
 -- columns, an icon wide each. Each class's three are a little apart from
 -- the next class's, and the players more.
-local BOX = 12
-local LABEL_W = 176
+local SWITCH_W = T.CONTROL.toggle.w
+local LABEL_W = 188
 local COL = ICON + 4
 local CLASS_GAP, PLAYER_GAP = 6, 12
 local ROW, SECTION_H = ICON + 4, 20
--- The spec icons over the columns. A player's has their initials over it,
--- which take PLAYER_TOP more.
-local TOP = ICON + 8
-local PLAYER_TOP = 14
+-- The icons over the columns, under a row of names: each class's over its
+-- three, and the start of a player's name over theirs.
+local NAME_H = 14
+local TOP = NAME_H + ICON + 10
+-- How much bigger than its size the grid may draw, on a wide page.
+local MAX_SCALE = 1.25
+-- Letters of a player's name over their icon.
+local SHORT = 4
 
 -- The frame of the page we draw in, from the last Bs.draw.
 local panel
@@ -323,13 +332,63 @@ local function newHead()
     -- A spec's icon with an override goes back to auto on a right-click,
     -- and its edge lights to say so.
     T.hoverEdge(h, function(self) return self.canBack end)
-    -- A player's initials over their icon.
+    -- The start of a player's name over their icon.
     h.initials = T.text(h, T.SIZE.caption, true, 1)
     h.initials:SetPoint("BOTTOM", h, "TOP", 0, 3)
+    h.initials:SetWordWrap(false)
+    -- How many play a spec here, in the icon's corner.
+    h.count = T.outline(T.text(h, T.SIZE.caption, true, 1))
+    h.count:SetDrawLayer("OVERLAY", 7)
+    h.count:SetPoint("BOTTOMRIGHT", h, "BOTTOMRIGHT", 3, -2)
     paintFade()
     return h
 end
 
+-- A class's name over its three icons.
+local function newClassName()
+    local f = CreateFrame("Frame", nil, panel.head)
+    f:SetHeight(NAME_H)
+    f.text = T.text(f, T.SIZE.caption, true, 1)
+    f.text:SetPoint("BOTTOM", f, "BOTTOM", 0, 1)
+    f.text:SetWordWrap(false)
+    return f
+end
+
+-- The "+" after the last icon, which gives a player needs of their own.
+local function newAddTile()
+    local b = CreateFrame("Button", nil, panel.head)
+    b:SetFrameLevel(panel.head:GetFrameLevel() + 1)
+    b:SetSize(ICON, ICON)
+    b.bg = T.fill(b, { 1, 1, 1 }, 0.04)
+    b.bg:SetAllPoints(b)
+    T.border(b, { 1, 1, 1 }, 0.14)
+    b.label = T.text(b, T.SIZE.label, true, T.A_SUB)
+    b.label:SetPoint("CENTER", b, "CENTER", 0, 1)
+    b.label:SetText("+")
+    b:SetScript("OnEnter", function(self)
+        self.bg:SetColorTexture(1, 1, 1, 0.10)
+        T.tip(self, "Needs of their own", { "Give one player needs of their own." },
+              { { "Click", "choose a player" } })
+    end)
+    b:SetScript("OnLeave", function(self)
+        self.bg:SetColorTexture(1, 1, 1, 0.04)
+        GameTooltip:Hide()
+    end)
+    b:SetScript("OnClick", function(self) Bs.addMenu(self) end)
+    return b
+end
+
+
+-- The switch that turns an assignment on or off, on frame `f`, with the
+-- Off chip that says when it is.
+local function addSwitch(f)
+    f.on = T.toggle(f)
+    f.on:SetScript("OnEnter", function(self) if self.tip then self.tip(self) end end)
+    f.on:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    f.off = T.chip(f)
+    f.off:show("Off", T.COLOR.idle)
+    f.off:Hide()
+end
 
 local function newLabel()
     local f = CreateFrame("Frame", nil, panel.body)
@@ -340,25 +399,13 @@ local function newLabel()
         if b then T.spellTip(self, b, nil, Bs.rules(b)) end
     end)
     f:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    -- The on or off box.
-    f.on = CreateFrame("Button", nil, f)
-    f.on:SetSize(BOX + 4, BOX + 4)
+    addSwitch(f)
     f.on:SetPoint("LEFT", f, "LEFT", 0, 0)
-    f.on.box = CreateFrame("Frame", nil, f.on)
-    f.on.box:SetSize(BOX, BOX)
-    f.on.box:SetPoint("CENTER", f.on, "CENTER", 0, 0)
-    f.on.box.bg = T.fill(f.on.box, { 0, 0, 0 }, 0.45)
-    f.on.box.bg:SetAllPoints(f.on.box)
-    T.border(f.on.box, { 1, 1, 1 }, 0.35)
-    f.on.box.fill = T.fill(f.on.box, T.ACCENT, 1, "ARTWORK")
-    f.on.box.fill:SetPoint("TOPLEFT", f.on.box, "TOPLEFT", 3, -3)
-    f.on.box.fill:SetPoint("BOTTOMRIGHT", f.on.box, "BOTTOMRIGHT", -3, 3)
-    f.on:SetScript("OnEnter", function(self) if self.tip then self.tip(self) end end)
-    f.on:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    f.off:SetPoint("RIGHT", f, "RIGHT", -6, 0)
     f.icon = T.icon(f, nil, LABEL_ICON)
-    f.icon:SetPoint("LEFT", f, "LEFT", BOX + 8, 0)
+    f.icon:SetPoint("LEFT", f, "LEFT", SWITCH_W + 6, 0)
     f.text = T.text(f, T.SIZE.body, false, T.A_TEXT)
-    f.text:SetPoint("LEFT", f, "LEFT", BOX + 8 + LABEL_ICON + 6, 0)
+    f.text:SetPoint("LEFT", f, "LEFT", SWITCH_W + 6 + LABEL_ICON + 6, 0)
     f.text:SetPoint("RIGHT", f, "RIGHT", -4, 0)
     f.text:SetWordWrap(false)
     NS.Config.kit.makeFlash(f)
@@ -375,6 +422,10 @@ local function newSection()
     f.line:SetHeight(1)
     f.line:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
     f.line:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
+    -- The switch of an assignment whose buffs fill the section.
+    addSwitch(f)
+    f.on:SetPoint("LEFT", f.label, "RIGHT", 8, 0)
+    f.off:SetPoint("LEFT", f.on, "RIGHT", 6, 0)
     return f
 end
 
@@ -423,7 +474,7 @@ local function paintCell(c, col, b)
     end)
     c.tip = function(self)
         local lines = { { format("%s for %s.", on and "Wanted" or "Not wanted", col.name), 1, 1, 1 } }
-        if own then lines[#lines + 1] = T.line("Override.", "hand") end
+        if own then lines[#lines + 1] = T.line("Set by hand.", "hand") end
         if changed then lines[#lines + 1] = T.line("Changed in the draft.", "changed") end
         local rules = Bs.rules(b)
         if #rules > 0 then lines[#lines + 1] = " " end
@@ -437,7 +488,7 @@ end
 -- A player who set their own blessing order on their You page has a column
 -- too. Its mark under the icon is green, not gold, while that's all that's
 -- set for them, so it's plain the player chose it and not the leader.
-local function paintHead(h, col)
+local function paintHead(h, col, here)
     local wants = false
     for _, s in ipairs(rows()) do
         for _, b in ipairs(s.buffs) do wants = wants or Du.wantOf(col.key, b) ~= nil end
@@ -470,26 +521,39 @@ local function paintHead(h, col)
         h.paintFade()
     end
     h.initials:SetShown(col.m ~= nil)
-    if col.m then h.initials:SetText(NS.classColored(NS.initials(col.m.name), col.m.class)) end
+    if col.m then
+        h.initials:SetText(NS.classColored(R.shortName(col.m.name):sub(1, SHORT), col.m.class))
+        h.initials:SetWidth(COL + 4)
+    end
+    -- Who plays a spec here: a count in the icon's corner, and a faint icon
+    -- when nobody does.
+    local players = not col.m and (here[col.key] or {}) or nil
+    h.count:SetText(players and #players > 0 and tostring(#players) or "")
     local gone = col.m ~= nil and col.m.gone
-    h.icon:SetAlpha(gone and 0.5 or 1)
+    h.icon:SetAlpha(gone and 0.5 or players and #players == 0 and T.A_FAINT or 1)
     h.initials:SetAlpha(gone and 0.5 or 1)
     h.tip = function(self)
         local lines = {}
+        if players then
+            local names = {}
+            for i, m in ipairs(players) do names[i] = NS.classColored(m.name, m.class) end
+            lines[#lines + 1] = #names > 0 and { "Here: " .. table.concat(names, ", "), 1, 1, 1 }
+                                or T.line("Nobody here.", "idle")
+        end
         if col.m then
-            if byLeader then lines[#lines + 1] = T.line("Player override.", "hand") end
+            if byLeader then lines[#lines + 1] = T.line("Own needs, set by hand.", "hand") end
             if selfSet then
                 lines[#lines + 1] = T.line(format("%s set their own blessings.", col.m.name), "up")
             end
             if gone then lines[#lines + 1] = T.line(col.m.name .. " isn't here.", "idle") end
         elseif own then
-            lines[1] = T.line("Override.", "hand")
+            lines[#lines + 1] = T.line("Set by hand.", "hand")
         end
         if changed then lines[#lines + 1] = T.line("Changed in the draft.", "changed") end
         local hints
         if col.m and edit then
             lines[#lines + 1] = format("%s goes back to what their spec needs.", NS.who(col.m))
-            hints = NS.Config.hints(lines, { { "Click", "remove override" } })
+            hints = NS.Config.hints(lines, { { "Click", "back to their spec" } })
         elseif own then
             hints = NS.Config.hints(lines, { { "Right-click", "back to auto" } })
         end
@@ -504,23 +568,51 @@ local function buffsOf(job)
     return NS.andList(t)
 end
 
--- Row label `l`'s box, for the assignment of buff `b`.
-local function paintOn(l, b)
-    local job = D.JOB[b.job]
+-- Frame `f`'s switch, for assignment `job`: on a row or a heading.
+local function paintSwitch(f, job, shown)
+    f.on:SetShown(shown)
+    f.off:SetShown(false)
+    if not shown then return end
     local on = Du.enabled(job)
-    l.isOn = on
-    l.on.box.fill:SetShown(on)
-    l.text:SetAlpha(on and 1 or T.A_DIM)
-    l.icon:SetDesaturated(not on)
     local edit = canChange()
-    l.on:SetScript("OnClick", function()
-        if edit then Du.setEnabled(job, not Du.enabled(job)) end
+    f.off:SetShown(not on)
+    f.on:show(on, edit)
+    f.on:SetScript("OnClick", function(self)
+        if edit then Du.setEnabled(job, not Du.enabled(job)) else self:SetChecked(on) end
     end)
-    l.on.tip = function(self)
+    f.on.tip = function(self)
         local lines = { { on and "On." or "Off. Nobody is put on it.", 1, 1, 1 } }
         if #job.options > 1 then lines[#lines + 1] = format("Turns %s together.", buffsOf(job)) end
         T.tip(self, Du.title(job), lines, NS.Config.hints(lines, { { "Click", on and "turn it off" or "turn it on" } }))
     end
+end
+
+-- Row label `l` of buff `b`, faded while its assignment is off. Only the
+-- first row of an assignment has its switch, unless its heading has it.
+local function paintRow(l, b, switch)
+    local job = D.JOB[b.job]
+    local on = Du.enabled(job)
+    l.isOn = on
+    l.text:SetAlpha(on and 1 or T.A_DIM)
+    l.icon:SetDesaturated(not on)
+    paintSwitch(l, job, switch)
+    l.text:SetPoint("RIGHT", l, "RIGHT", -4 - (l.off:IsShown() and l.off:GetWidth() + 6 or 0), 0)
+end
+
+-- How each assignment in section `s` shows its switch: the heading's job,
+-- when one assignment of several buffs fills the section, and each other
+-- job's rows, in order.
+local function switchesOf(s)
+    local rowsOf, jobs = {}, {}
+    for _, b in ipairs(s.buffs) do
+        if not rowsOf[b.job] then
+            rowsOf[b.job] = 0
+            jobs[#jobs + 1] = b.job
+        end
+        rowsOf[b.job] = rowsOf[b.job] + 1
+    end
+    local whole = #jobs == 1 and rowsOf[jobs[1]] > 1 and jobs[1] or nil
+    return whole, rowsOf
 end
 
 -- Keeps the row of icons at the top of the page's view while the page
@@ -562,6 +654,7 @@ function Bs.draw(holder, width, view)
         holder.head.under:SetPoint("BOTTOMRIGHT", holder.head, "BOTTOMRIGHT", 0, 0)
         holder.head:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
         holder.heads, holder.labels, holder.sections, holder.cells = {}, {}, {}, {}
+        holder.classNames, holder.brackets = {}, {}
         holder:SetScript("OnUpdate", stick)
     end
     holder.view = view
@@ -578,23 +671,54 @@ function Bs.draw(holder, width, view)
         x = x + COL
         prev = col
     end
-    local w = LABEL_W + x
-    -- Room over the icons for the players' initials.
-    local top = TOP
-    for _, col in ipairs(cols) do
-        if col.m then top = TOP + PLAYER_TOP end
+    -- The "+" after the last icon, a player's gap on.
+    local edit = canChange()
+    local addX
+    if edit then
+        addX = x + (#cols > 0 and PLAYER_GAP or 0)
+        x = addX + COL
     end
+    local w = LABEL_W + x
+    local top = TOP
     holder.body:ClearAllPoints()
     holder.body:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -top)
+    -- Who plays each spec here.
+    local here = {}
+    for _, m in ipairs(R.list()) do
+        if m.class and m.spec then
+            local k = m.class .. ":" .. m.spec
+            here[k] = here[k] or {}
+            table.insert(here[k], m)
+        end
+    end
+    local nn = 0
     for i, col in ipairs(cols) do
         local h = pooled(panel.heads, i, newHead)
         h.under = {}
-        paintHead(h, col)
+        paintHead(h, col, here)
         h:ClearAllPoints()
-        h:SetPoint("TOPLEFT", panel.head, "TOPLEFT", LABEL_W + xs[i], -(top - TOP) - 4)
+        h:SetPoint("TOPLEFT", panel.head, "TOPLEFT", LABEL_W + xs[i], -(NAME_H + 2))
+        -- A class's name over its three.
+        if not col.m and col.tree == 1 then
+            nn = nn + 1
+            local f = pooled(panel.classNames, nn, newClassName)
+            f.text:SetText(NS.classColored(NS.className(col.class), col.class))
+            f:ClearAllPoints()
+            f:SetPoint("TOPLEFT", panel.head, "TOPLEFT", LABEL_W + xs[i] - CLASS_GAP / 2, 0)
+            f:SetWidth(3 * COL + CLASS_GAP / 2)
+        end
     end
     for j = #cols + 1, #panel.heads do panel.heads[j]:Hide() end
-    local y, nl, ns, nc = 0, 0, 0, 0
+    for j = nn + 1, #panel.classNames do panel.classNames[j]:Hide() end
+    if addX then
+        panel.addTile = panel.addTile or newAddTile()
+        panel.addTile:Show()
+        panel.addTile:ClearAllPoints()
+        panel.addTile:SetPoint("TOPLEFT", panel.head, "TOPLEFT", LABEL_W + addX, -(NAME_H + 2))
+    elseif panel.addTile then
+        panel.addTile:Hide()
+    end
+    local y, nl, ns, nc, nb = 0, 0, 0, 0, 0
     local function section(text)
         ns = ns + 1
         local sec = pooled(panel.sections, ns, newSection)
@@ -603,12 +727,34 @@ function Bs.draw(holder, width, view)
         sec:SetPoint("TOPLEFT", panel.body, "TOPLEFT", 0, -y)
         sec:SetWidth(w)
         y = y + SECTION_H + 2
+        return sec
+    end
+    -- A faint bracket down the left of an assignment's rows, from under its
+    -- switch to its last row, so it's plain the switch turns them all.
+    local function bracket(fromY, toY)
+        nb = nb + 1
+        local t = panel.brackets[nb]
+        if not t then
+            t = T.fill(panel.body, { 1, 1, 1 }, 0.18, "ARTWORK")
+            t:SetWidth(1)
+            t.foot = T.fill(panel.body, { 1, 1, 1 }, 0.18, "ARTWORK")
+            t.foot:SetHeight(1)
+            t.foot:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", 0, 0)
+            t.foot:SetWidth(SWITCH_W / 2)
+            panel.brackets[nb] = t
+        end
+        t:Show()
+        t.foot:Show()
+        t:ClearAllPoints()
+        t:SetPoint("TOPLEFT", panel.body, "TOPLEFT", floor(SWITCH_W / 2), -fromY)
+        t:SetHeight(math.max(1, toY - fromY))
     end
     -- Where C.focus goes, from the top of the grid.
     panel.marks = {}
     -- The blessings, each column's in order, with how to read them at the
     -- left.
-    section("Blessings")
+    local bsec = section("Blessings")
+    paintSwitch(bsec, D.JOB.blessings, false)
     panel.marks.order = { frame = panel.sections[ns], y = top + y - SECTION_H - 2 }
     if not panel.blessHint then
         local f = CreateFrame("Frame", nil, panel.body)
@@ -618,7 +764,7 @@ function Bs.draw(holder, width, view)
         f.text:SetWidth(LABEL_W - 16)
         f.text:SetWordWrap(true)
         f.text:SetJustifyH("LEFT")
-        f.text:SetText("Top is wanted most. With one paladin a spec gets its top blessing, with two its top two. Drag to reorder, click to turn one off.")
+        f.text:SetText("Top is wanted most. Drag to reorder.")
         panel.blessHint = f
     end
     panel.blessHint:ClearAllPoints()
@@ -632,18 +778,30 @@ function Bs.draw(holder, width, view)
         c:SetPoint("TOPLEFT", panel.body, "TOPLEFT", LABEL_W + xs[i], -y)
     end
     NS.Priority.hideFrom(panel.body, #cols + 1)
-    y = y + math.max(NS.Priority.PLACES * NS.Priority.COL, (panel.blessHint.text:GetStringHeight() or 0) + 6) + 4
+    y = y + math.max(NS.Priority.places() * NS.Priority.COL, (panel.blessHint.text:GetStringHeight() or 0) + 6) + 4
     for _, s in ipairs(rows()) do
-        section(s.section)
+        local sec = section(s.section)
+        local whole, rowsOf = switchesOf(s)
+        paintSwitch(sec, whole and D.JOB[whole], whole ~= nil)
+        if whole then panel.marks["onoff:" .. whole] = { frame = sec, y = top + y - SECTION_H - 2 } end
+        local first = {}
         for _, b in ipairs(s.buffs) do
             nl = nl + 1
             local l = pooled(panel.labels, nl, newLabel)
             l.icon:SetTexture(Tr.icon(b))
             l.text:SetText(Tr.title(b))
             l.id = b.id
-            paintOn(l, b)
-            if b.job and not panel.marks["onoff:" .. b.job] then
+            local lead = not whole and not first[b.job]
+            paintRow(l, b, lead)
+            if lead then
+                first[b.job] = y
                 panel.marks["onoff:" .. b.job] = { frame = l, y = top + y }
+            end
+            -- The last row of an assignment of several in the section
+            -- closes its bracket.
+            rowsOf[b.job] = rowsOf[b.job] - 1
+            if not whole and rowsOf[b.job] == 0 and first[b.job] ~= y then
+                bracket(first[b.job] + (ROW + T.CONTROL.toggle.h) / 2 + 2, y + ROW / 2)
             end
             panel.marks["buff:" .. b.id] = panel.marks["buff:" .. b.id] or { frame = l, y = top + y }
             l:ClearAllPoints()
@@ -667,9 +825,15 @@ function Bs.draw(holder, width, view)
     for j = nl + 1, #panel.labels do panel.labels[j]:Hide() end
     for j = ns + 1, #panel.sections do panel.sections[j]:Hide() end
     for j = nc + 1, #panel.cells do panel.cells[j]:Hide() end
+    for j = nb + 1, #panel.brackets do
+        panel.brackets[j]:Hide()
+        panel.brackets[j].foot:Hide()
+    end
     panel.head:SetSize(w, top)
     panel.body:SetSize(w, y)
-    local scale = min(1, width / w)
+    -- Down to fit a narrow page, and up a little on a wide one, for bigger
+    -- cells to click.
+    local scale = min(MAX_SCALE, width / w)
     holder:SetScale(scale)
     holder:SetSize(w, top + y)
     holder.gridH, holder.top, holder.push = top + y, top, nil
@@ -681,7 +845,7 @@ end
 function Bs.addMenu(owner)
     if not canChange() then return end
     T.menu(owner, function(_, root)
-        root:CreateTitle("Add player override")
+        root:CreateTitle("Needs of their own")
         local keys, orders, any = Du.wantKeys(), NS.Priority.playerOrders(), false
         for _, class in ipairs(CLASSES) do
             local list = {}
@@ -710,7 +874,7 @@ end
 -- and each buff's row, for C.focus and C.goTo: { [key] = { frame, y } }.
 function Bs.marks() return panel and panel.marks or {} end
 
--- Whether a player has a column, for the filter's Overrides.
+-- Whether a player has a column, for the filter's Players.
 function Bs.hasPlayers() return #columns("players") > 0 end
 
 -- Whether a spec or player of `class` has needs set by hand, for the
@@ -746,6 +910,12 @@ function Bs.labels()
         if l:IsVisible() then t[#t + 1] = l end
     end
     return t
+end
+
+-- The "+" that gives a player a column, when it shows, for the tests.
+function Bs.addTile()
+    local t = panel and panel.addTile
+    return t and t:IsVisible() and t or nil
 end
 
 -- The column heads that show, for the tests.

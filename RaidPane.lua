@@ -65,19 +65,19 @@ local PAD = 10
 -- The header is a line as tall as the window's, and the controls sit level
 -- with its tabs.
 local HEAD_H = 30
-local BOX_W, BOX_GAP = 186, 6
+local BOX_W, BOX_GAP = 210, 6
 local ROW_H = 22
 local BOX_HEAD = 20
 local BOX_H = BOX_HEAD + 5 * (ROW_H + 1) + 4
--- Up to four assignment icons. With five or more we show three and then "+2"
+-- Up to three assignment icons. With four or more we show two and then "+2"
 -- for the rest, because a "+1" takes about as much room as the icon it hides.
--- Forever's names are "First Last", and they need the room more than a fifth
--- icon does.
-local ICONS, ICON, MORE = 4, 18, 16
+-- Forever's names are "First Last", and they need the room (about 115 px)
+-- more than a fourth icon does.
+local ICONS, ICON, MORE = 3, 18, 16
 -- The party buffs in a party's header, as large as the icons on its rows.
 local BUFFS, BUFF = 6, ICON
 -- The strip of the raid's buffs and debuffs.
-local STRIP, STRIP_GAP = 16, 2
+local STRIP, STRIP_GAP = 18, 2
 -- One size of a mock raid's strip of sizes.
 local SIZE_W = 23
 -- The rows over the parties: the controls, the tools (Arrange, or what a
@@ -267,13 +267,16 @@ function P.partyBuffsOf(g)
 end
 
 -- The places for a party buff in a party's header that can be empty: a
--- paladin's aura, the water totem (Mana Spring) and Blood Pact. `want` is
+-- paladin's aura, the water totem (Mana Spring), Blood Pact and Dark
+-- Inspiration. `want` is
 -- the buff a player there wants, `who` says how many want it, and `short`
 -- names it in a line of what moves change ("+aura for group 4").
 local SLOTS = {
     { id = "aura", want = "devotion", word = "paladin aura", short = "aura", who = "%d here want an aura." },
     { id = "water", want = "manaspring", word = "Mana Spring", short = "Mana Spring", who = "%d here use mana." },
     { id = "pact", want = "bloodpact", word = "Blood Pact", short = "Blood Pact", who = "%d here want Blood Pact." },
+    { id = "insp", want = "darkinspiration", word = "Dark Inspiration", short = "Dark Inspiration",
+      who = "%d here use mana." },
 }
 local SLOT = {}
 for _, slot in ipairs(SLOTS) do SLOT[slot.id] = slot end
@@ -281,6 +284,7 @@ for _, slot in ipairs(SLOTS) do SLOT[slot.id] = slot end
 local function slotOf(b)
     if b.family == "paladinAura" then return "aura" end
     if b.id == "bloodpact" then return "pact" end
+    if b.id == "darkinspiration" then return "insp" end
     return b.element
 end
 
@@ -750,7 +754,7 @@ end
 -- What we learned of `m`'s spec, in words: "Their addon says Fury." nil
 -- when it's what they have.
 local SAYS = { told = "Their addon says %s.", fojji = "FojjiCore says %s.", talents = "Your talents say %s.",
-               role = "Their raid role says %s." }
+               role = "Their raid role says %s.", shamanpower = "ShamanPower says %s." }
 
 local function learnedText(m)
     if m.specFrom ~= "set" or not m.learned or m.learned == m.spec then return nil end
@@ -838,9 +842,10 @@ function P.menu(owner, m)
         if G.canMark() then
             group[#group + 1] = function()
                 for _, mark in ipairs({ "MAINTANK", "MAINASSIST" }) do
-                    root:CreateCheckbox(format("|T%s:14:14|t %s", MARK_TEX[mark], MARK_NAME[mark]),
-                                        function() return m.mark == mark end,
-                                        function() G.mark(m, mark, m.mark ~= mark) end)
+                    local it = root:CreateCheckbox(format("|T%s:14:14|t %s", MARK_TEX[mark], MARK_NAME[mark]),
+                                                   function() return m.mark == mark end,
+                                                   function() G.mark(m, mark, m.mark ~= mark) end)
+                    it.secure = G.markClick(m, mark)
                 end
             end
         end
@@ -907,7 +912,7 @@ function P.swapMenu(owner, m, g)
 end
 
 local FROM = { set = "an override", talents = "your talents", told = "their addon",
-               fojji = "FojjiCore", role = "their raid role" }
+               fojji = "FojjiCore", role = "their raid role", shamanpower = "ShamanPower" }
 
 function P.tip(owner, m)
     local lines = {}
@@ -942,7 +947,16 @@ function P.tip(owner, m)
     if NS.Suggest.specChanged(m.name) then lines[#lines + 1] = T.line("The draft changes their spec.", "changed") end
     if not NS.mock and not m.me then
         local addon = NS.Sync and NS.Sync.hasAddon(m.name)
-        lines[#lines + 1] = addon and "Has the addon." or "Gets assignments by whisper."
+        local SP = NS.ShamanPower
+        if addon then
+            lines[#lines + 1] = "Has the addon."
+        elseif SP and SP.covers(m.name) then
+            lines[#lines + 1] = "Gets totems through ShamanPower."
+        elseif SP and SP.runs(m.name) then
+            lines[#lines + 1] = "Has ShamanPower. Gets assignments by whisper."
+        else
+            lines[#lines + 1] = "Gets assignments by whisper."
+        end
     end
     local list = shownAssignments(m)
     for i, x in ipairs(list) do
@@ -1196,8 +1210,24 @@ local function makeBox(parent)
     T.border(b, { 1, 1, 1 }, 0.08)
     b.title = T.text(b, T.SIZE.label, false, T.A_TEXT)
     b.title:SetPoint("TOPLEFT", b, "TOPLEFT", 6, -4)
-    b.add = T.button(b, "+", 18, 16)
-    b.add:SetPoint("TOPRIGHT", b, "TOPRIGHT", -3, -2)
+    -- "+ Add player", the row after the last player of a mock party.
+    b.add = CreateFrame("Button", nil, b)
+    b.add:SetSize(BOX_W - 6, ROW_H)
+    b.add.bg = T.fill(b.add, { 1, 1, 1 }, 0)
+    b.add.bg:SetAllPoints(b.add)
+    b.add.text = T.text(b.add, T.SIZE.body, false, T.A_DIM)
+    b.add.text:SetPoint("LEFT", b.add, "LEFT", 8, 0)
+    b.add.text:SetText("+ Add player")
+    b.add:SetScript("OnEnter", function(self)
+        self.bg:SetColorTexture(1, 1, 1, T.LIST_HOVER)
+        self.text:SetTextColor(1, 1, 1, T.A_TEXT)
+        T.tip(self, "Add a player", { "A made-up player of the class you pick." })
+    end)
+    b.add:SetScript("OnLeave", function(self)
+        self.bg:SetColorTexture(1, 1, 1, 0)
+        self.text:SetTextColor(1, 1, 1, T.A_DIM)
+        GameTooltip:Hide()
+    end)
     -- How many are in the party, right after the title: "Group 1 (3/5)".
     b.count = T.text(b, T.SIZE.caption, false, T.A_DIM)
     b.count:SetPoint("LEFT", b.title, "RIGHT", 4, 0)
@@ -1611,10 +1641,16 @@ local function build()
     pane.strip = CreateFrame("Frame", nil, pane)
     pane.strip:SetHeight(STRIP)
     pane.stripIcons = {}
+    -- What the strip is: only the buffs nobody here can give, or a dim
+    -- line saying there are none.
+    pane.strip.label = T.text(pane.strip, T.SIZE.caption, false, T.A_SUB)
+    pane.strip.label:SetPoint("LEFT", pane.strip, "TOPLEFT", 0, -STRIP / 2)
 
-    pane.note = T.text(pane, T.SIZE.body, false, T.A_DIM)
-    pane.note:SetWordWrap(true)
-    pane.note:SetJustifyH("LEFT")
+    -- Solo, with no mock raid: what's missing and how to get one.
+    pane.soloArea = CreateFrame("Frame", nil, pane)
+    pane.solo = T.empty(pane, "You're not in a group.", {
+        area = pane.soloArea, hint = "Start a mock raid to plan one, or pick a saved plan in PLAN." })
+    pane.solo:Hide()
 
     local sf = T.scroll(pane)
     sf.child:SetWidth(P.WIDTH - PAD - 12)
@@ -1872,9 +1908,12 @@ local function layControls(members)
     for _, f in ipairs(pane.roles) do
         local n = count[f.role]
         f:SetShown(R.grouped())
-        f.text:SetText(n)
         local want = f.role ~= "DAMAGER" and P.roleTarget(size, f.role)
         local short = want and n < want[1]
+        -- The target shows beside the count ("2/2-3"), so a shortfall reads
+        -- without the colour.
+        local range = want and (want[1] == want[2] and tostring(want[1]) or format("%d-%d", want[1], want[2]))
+        f.text:SetText(range and format("%d|cff8c8c8c/%s|r", n, range) or n)
         f.text:SetTextColor(short and T.COLOR.bad[1] or 1, short and T.COLOR.bad[2] or 1, short and T.COLOR.bad[3] or 1, T.A_TEXT)
         f:SetWidth(math.ceil(f.text:GetStringWidth() or 12) + 3 + 18)
         f:ClearAllPoints()
@@ -1882,8 +1921,8 @@ local function layControls(members)
         x = x + f:GetWidth() + 10
         local tip = { "Counted by raid role, else by spec." }
         if want then
-            local range = want[1] == want[2] and tostring(want[1]) or format("%d to %d", want[1], want[2])
-            table.insert(tip, 1, { format("%s wanted in a %s of %d.", range, size == 5 and "party" or "raid", size),
+            local words = want[1] == want[2] and tostring(want[1]) or format("%d to %d", want[1], want[2])
+            table.insert(tip, 1, { format("%s wanted in a %s of %d.", words, size == 5 and "party" or "raid", size),
                                    short and T.COLOR.bad[1] or 1, short and T.COLOR.bad[2] or 1, short and T.COLOR.bad[3] or 1 })
         end
         tipOn(f, format("%d %s", n, f.role == "DAMAGER" and "damage" or ROLE_NAME[f.role]:lower() .. "s"), tip)
@@ -1948,8 +1987,15 @@ local function layControls(members)
     s:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD, -y)
     s:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -PAD, -y)
     for _, f in ipairs(pane.stripIcons) do f:Hide() end
-    local cover = R.grouped() and P.coverage(members) or {}
-    local per = floor((P.WIDTH - 2 * PAD + STRIP_GAP) / (STRIP + STRIP_GAP))
+    local all = R.grouped() and P.coverage(members) or {}
+    local cover = {}
+    for _, x in ipairs(all) do
+        if not x.ok then cover[#cover + 1] = x end
+    end
+    s.label:SetText(#cover > 0 and "Missing:" or "Nothing missing.")
+    s.label:SetTextColor(1, 1, 1, #cover > 0 and T.A_SUB or T.A_DIM)
+    local lead = #cover > 0 and math.ceil(s.label:GetStringWidth() or 90) + 8 or 0
+    local per = max(1, floor((P.WIDTH - 2 * PAD - lead + STRIP_GAP) / (STRIP + STRIP_GAP)))
     local spots, rows = P.stripSpots(cover, per)
     for i, x in ipairs(cover) do
         local f = pane.stripIcons[i]
@@ -1959,16 +2005,16 @@ local function layControls(members)
         end
         f.x = x
         f.tex:SetTexture(Tr.icon(x.list[1]))
-        f.tex:SetDesaturated(not x.ok)
-        f.tex:SetAlpha(x.ok and 1 or 0.5)
-        T.paint(f, T.COLOR.bad, x.ok and 0 or 1)
+        f.tex:SetDesaturated(false)
+        f.tex:SetAlpha(1)
+        T.paint(f, T.COLOR.bad, 1)
         f:ClearAllPoints()
-        f:SetPoint("TOPLEFT", s, "TOPLEFT", spots[i][1] * (STRIP + STRIP_GAP), -spots[i][2] * (STRIP + STRIP_GAP))
+        f:SetPoint("TOPLEFT", s, "TOPLEFT", lead + spots[i][1] * (STRIP + STRIP_GAP), -spots[i][2] * (STRIP + STRIP_GAP))
         f:Show()
     end
     s:SetHeight(rows * (STRIP + STRIP_GAP) - STRIP_GAP)
-    s:SetShown(#cover > 0)
-    if #cover > 0 then y = y + rows * (STRIP + STRIP_GAP) - STRIP_GAP + LINE_GAP end
+    s:SetShown(R.grouped())
+    if R.grouped() then y = y + rows * (STRIP + STRIP_GAP) - STRIP_GAP + LINE_GAP end
 
     return y + 4
 end
@@ -2003,14 +2049,13 @@ local function drawPane()
 
     local page = pane.page
     C.release(page)
-    pane.note:SetShown(not R.grouped())
+    pane.solo:SetShown(not R.grouped())
     local sf = pane.scroll
     sf:ClearAllPoints()
     if not R.grouped() then
-        pane.note:ClearAllPoints()
-        pane.note:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD, -top)
-        pane.note:SetPoint("RIGHT", pane, "RIGHT", -PAD, 0)
-        pane.note:SetText("Start a mock raid to plan one, or pick a plan above.")
+        pane.soloArea:ClearAllPoints()
+        pane.soloArea:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD, -top)
+        pane.soloArea:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -PAD, PAD)
         sf:Hide()
         return
     end
@@ -2044,6 +2089,9 @@ local function drawPane()
         b.title:SetText((R.raid() or g > 1) and format("Group %d", g) or "Party")
         local addable = NS.mock and #list < 5 and not proposal
         b.add:SetShown(addable)
+        b.add:SetSize(look.w - 6, look.row)
+        b.add:ClearAllPoints()
+        b.add:SetPoint("TOPLEFT", b, "TOPLEFT", 3, -(BOX_HEAD + #list * (look.row + 1)))
         b.add:SetScript("OnClick", function(self) P.addMenu(self, g) end)
         b.count:SetText(format("(%d/5)", #list))
         -- As many party buffs as fit between the count and the header's right
@@ -2064,7 +2112,7 @@ local function drawPane()
             for _, gap in ipairs(P.partyGaps(list, buffs, members)) do all[#all + 1] = { gap = gap } end
         end
         local titleW = (b.title:GetStringWidth() or 0) + 4 + (b.count:GetStringWidth() or 0)
-        local right = look.w - (addable and 25 or 5)
+        local right = look.w - 5
         local room = right - (6 + titleW) - 6
         local fit = min(#all, BUFFS, max(0, floor((room + 1) / (BUFF + 1))))
         -- Where the first buff starts, from the title's right edge, so the
@@ -2130,7 +2178,7 @@ local function redraw() NS.soon("paneDraw", 0.05, P.draw) end
 -- party is one box. A proposal counts the parties it moves players into.
 function P.boxes(members)
     members = members or R.list()
-    if not NS.mock and not R.raid() then return 1 end
+    if not R.raid() then return 1 end
     local top = 0
     for _, m in ipairs(members) do
         top = max(top, m.group or 1, proposal and proposal.want[m.name] or 0)
@@ -2280,7 +2328,7 @@ end
 -- changes, and the party buffs each party would have, as { [g] = { { slot,
 -- b, state } } } where `state` is "gain", "keep" or "lose". Worked out once
 -- for each proposal.
-local SLOT_BUFF = { aura = "devotion", water = "manaspring", pact = "bloodpact" }
+local SLOT_BUFF = { aura = "devotion", water = "manaspring", pact = "bloodpact", insp = "darkinspiration" }
 
 function P.proposalChanges()
     if not proposal then return {}, {} end
